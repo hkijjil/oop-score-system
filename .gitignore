@@ -1,0 +1,20 @@
+# 编译产物
+bin/
+*.exe
+*.o
+
+# 运行时生成
+exports/
+data_check/
+logs.txt
+
+# 临时文件
+_run_*.txt
+_export_utf8.txt
+_run_utf8.txt
+*.tmp
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
