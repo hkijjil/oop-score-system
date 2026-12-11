@@ -4,6 +4,7 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
+#include <direct.h>   // _mkdir
 
 using namespace std;
 
@@ -89,19 +90,182 @@ void studentMenu(DataStore& db, Student& stu) {
     }
 }
 
-// ---------- 教师端（下一步实现） ----------
+// ---------- 教师端 ----------
+
+static void showStudentList(const vector<Student>& list) {
+    if (list.empty()) {
+        cout << "没有匹配的学生。" << endl;
+        return;
+    }
+    cout << "学号\t\t姓名\t性别\t年级\t班级\t电话" << endl;
+    for (const auto& s : list) {
+        cout << s.getId() << '\t' << s.getName() << '\t'
+             << s.getGender() << '\t' << s.getGrade() << '\t'
+             << s.getClassName() << '\t' << s.getPhone() << endl;
+    }
+}
+
+static void showCourses(const DataStore& db) {
+    cout << "课程：";
+    for (const auto& c : db.courses())
+        cout << c.getCode() << "(" << c.getName() << ") ";
+    cout << endl;
+}
+
+static void changeMyPassword(DataStore& db, User& u) {
+    string oldP, newP, again;
+    cout << "旧密码：";
+    cin >> oldP;
+    if (!u.checkPassword(oldP)) {
+        cout << "旧密码不对。" << endl;
+        return;
+    }
+    cout << "新密码：";
+    cin >> newP;
+    cout << "再输一次：";
+    cin >> again;
+    if (newP.empty() || newP != again) {
+        cout << "两次不一致或为空，未修改。" << endl;
+        return;
+    }
+    u.setPassword(newP);
+    if (db.save("data"))
+        cout << "密码已修改。" << endl;
+    else
+        cout << "保存失败。" << endl;
+}
+
+static void teacherStudentManage(DataStore& db, const Teacher& tea) {
+    while (true) {
+        cout << "\n---- 学生信息管理 ----" << endl;
+        cout << "1. 查看本班全部学生" << endl;
+        cout << "2. 关键词搜索（学号 / 姓名）" << endl;
+        cout << "3. 修改学生信息" << endl;
+        cout << "0. 返回" << endl;
+        cout << "请选择：";
+
+        int c;
+        if (!(cin >> c)) { cin.clear(); cin.ignore(1024, '\n'); continue; }
+        if (c == 0) return;
+
+        if (c == 1) {
+            showStudentList(searchStudents(db, tea.getClassName(), ""));
+        } else if (c == 2) {
+            string kw;
+            cout << "关键词：";
+            cin >> kw;
+            showStudentList(searchStudents(db, tea.getClassName(), kw));
+        } else if (c == 3) {
+            string id, field, value;
+            cout << "学号：";
+            cin >> id;
+            cout << "字段（phone / className / grade / gender）：";
+            cin >> field;
+            cout << "新值：";
+            cin >> value;
+            if (editStudentInfo(db, id, field, value))
+                cout << "修改成功。" << endl;
+            else
+                cout << "修改失败（学号不存在或字段不支持）。" << endl;
+        }
+    }
+}
+
+static void teacherScoreEntry(DataStore& db, const Teacher& tea) {
+    showStudentList(searchStudents(db, tea.getClassName(), ""));
+    showCourses(db);
+
+    string sid, cid;
+    double score;
+    cout << "\n学号（0 返回）：";
+    cin >> sid;
+    if (sid == "0") return;
+    cout << "课程号：";
+    cin >> cid;
+    cout << "分数（0-100）：";
+    cin >> score;
+
+    if (setScore(db, sid, cid, score))
+        cout << "成绩已保存。" << endl;
+    else
+        cout << "录入失败：分数超出 0-100，或学号 / 课程号不存在。" << endl;
+}
+
+static void teacherRank(DataStore& db, const Teacher& tea) {
+    vector<RankItem> list = rankByTotal(db, tea.getClassName());
+    if (list.empty()) {
+        cout << "本班暂无学生。" << endl;
+        return;
+    }
+
+    cout << "\n名次\t学号\t\t姓名\t总分" << endl;
+    for (const auto& r : list)
+        cout << r.rank << '\t' << r.studentId << '\t' << r.name << '\t' << r.total << endl;
+
+    cout << "\n1. 按升序再看一遍   0. 返回：";
+    int c;
+    if (!(cin >> c)) { cin.clear(); cin.ignore(1024, '\n'); return; }
+    if (c == 1) {
+        cout << "\n名次\t学号\t\t姓名\t总分" << endl;
+        for (auto it = list.rbegin(); it != list.rend(); ++it)
+            cout << it->rank << '\t' << it->studentId << '\t' << it->name << '\t' << it->total << endl;
+    }
+}
+
+static void teacherStats(DataStore& db, const Teacher& tea) {
+    showCourses(db);
+    string cid;
+    cout << "课程号（输入 all 看全部）：";
+    cin >> cid;
+
+    bool any = false;
+    for (const auto& c : db.courses()) {
+        if (cid != "all" && c.getCode() != cid) continue;
+        ClassStats st = calcClassStats(db, tea.getClassName(), c.getCode());
+        cout << "\n" << c.getName() << "：" << endl;
+        cout << "  平均 " << fmt1(st.avg) << "  最高 " << st.max
+             << "  最低 " << st.min << endl;
+        cout << "  及格 " << st.passCount << " 人，不及格 " << st.failCount
+             << " 人，及格率 " << fmt1(st.passRate) << "%" << endl;
+        any = true;
+    }
+    if (!any) cout << "没有这门课。" << endl;
+}
+
+static void teacherExport(DataStore& db, const Teacher& tea) {
+    _mkdir("exports");
+    string path = "exports/class-" + tea.getClassName() + ".txt";
+    if (exportClassReport(db, tea.getClassName(), path))
+        cout << "已导出：" << path << endl;
+    else
+        cout << "导出失败。" << endl;
+}
 
 void teacherMenu(DataStore& db, Teacher& tea) {
     while (true) {
-        cout << "\n---- 教师端 ----" << endl;
-        cout << "（下一步实现：学生信息、成绩录入、排名、班级统计、导出）" << endl;
+        cout << "\n---- 教师端（" << tea.getName() << "，" << tea.getClassName() << " 班）----" << endl;
+        cout << "1. 学生信息管理" << endl;
+        cout << "2. 成绩录入 / 修改" << endl;
+        cout << "3. 班级排名" << endl;
+        cout << "4. 班级统计" << endl;
+        cout << "5. 导出班级成绩单" << endl;
+        cout << "6. 修改密码" << endl;
         cout << "0. 退出登录" << endl;
         cout << "请选择：";
 
         int choice;
         if (!(cin >> choice)) { cin.clear(); cin.ignore(1024, '\n'); continue; }
-        if (choice == 0) return;
-        cout << "该功能还没接上，先退出吧。" << endl;
+
+        switch (choice) {
+        case 1: teacherStudentManage(db, tea); break;
+        case 2: teacherScoreEntry(db, tea); break;
+        case 3: teacherRank(db, tea); break;
+        case 4: teacherStats(db, tea); break;
+        case 5: teacherExport(db, tea); break;
+        case 6: changeMyPassword(db, tea); break;
+        case 0: return;
+        default: cout << "无效选项。" << endl;
+        }
     }
 }
 
