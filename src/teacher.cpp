@@ -37,6 +37,8 @@ vector<Student> searchStudents(const DataStore& db, const string& className,
 bool editStudentInfo(DataStore& db, const string& id, const string& field,
                      const string& value) {
     if (value.empty() || value.find_first_of("|\r\n") != string::npos) return false;
+    if (field == "className" && value.find_first_of("\\/:*?\"<>") != string::npos)
+        return false;
     for (auto& s : db.students()) {
         if (s.getId() != id) continue;
         Student original = s;

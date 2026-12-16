@@ -2,6 +2,8 @@
 #include "modules.h"
 
 #include <iostream>
+#include <fstream>
+#include <utility>
 #include <iomanip>
 #include <sstream>
 #include <direct.h>   // _mkdir
@@ -320,17 +322,196 @@ void teacherMenu(DataStore& db, Teacher& tea) {
     }
 }
 
-// ---------- 管理员端（下一步实现） ----------
+// ---------- 管理员端 ----------
+
+static bool readField(const string& prompt, string& value) {
+    cout << prompt << "：";
+    if (!(cin >> value)) return false;
+    if (value.find('|') == string::npos) return true;
+    cout << "字段中不能包含 |，已取消。" << endl;
+    return false;
+}
+
+static bool confirmDelete(const string& detail) {
+    cout << "将删除" << detail << "，输入 1 确认，其他数字取消：";
+    return readChoice() == 1;
+}
+
+// 在副本上处理增删。若关联文件保存失败，用原数据恢复已写入的文件。
+static void commitChanges(DataStore& db, DataStore& next, const Admin& user,
+                          bool ok, const string& action, const string& detail) {
+    if (!ok) {
+        cout << "操作失败，请检查编号是否重复、记录是否存在以及输入格式。" << endl;
+        return;
+    }
+    if (!next.save("data")) {
+        if (db.save("data"))
+            cout << "保存失败，已保留原数据。" << endl;
+        else
+            cout << "恢复失败，请检查 data 目录中的文件。" << endl;
+        record(user, action + "失败", detail);
+        return;
+    }
+    db = std::move(next);
+    record(user, action, detail);
+    cout << action << "成功，已保存。" << endl;
+}
+
+static void manageAccounts(DataStore& db, const Admin& user) {
+    while (cin) {
+        cout << "\n---- 账号管理 ----\n1. 查看账号  2. 添加学生  3. 删除学生\n"
+             << "4. 添加教师  5. 删除教师  6. 重置密码  0. 返回\n请选择：";
+        int n = readChoice();
+        if (n == 0) return;
+        if (n == 1) {
+            showStudentList(db.students());
+            for (const auto& t : db.teachers())
+                cout << "教师 " << t.getId() << ' ' << t.getName() << ' ' << t.getClassName() << endl;
+            for (const auto& a : db.admins())
+                cout << "管理员 " << a.getId() << ' ' << a.getName() << endl;
+            continue;
+        }
+        if (n < 2 || n > 6) { cout << "无效选项。" << endl; continue; }
+
+        string id, name, pwd, cls, gender, grade, phone;
+        if (!readField("账号（学号或工号）", id)) continue;
+        DataStore next = db;
+        if (n == 2 || n == 4) {
+            if (!validCode(id) || id == "0") { cout << "账号无效。" << endl; continue; }
+            if (!readField("姓名", name) || !readField("初始密码", pwd)
+                || !readField("班级", cls)) continue;
+            if (!validCode(cls)) { cout << "班级无效。" << endl; continue; }
+            if (n == 2) {
+                if (!readField("性别", gender) || !readField("年级", grade)
+                    || !readField("电话", phone)) continue;
+                Student stu(id, name, pwd, gender, grade, cls, phone);
+                commitChanges(db, next, user, addStudent(next, stu), "添加学生", id);
+            } else {
+                Teacher tea(id, name, pwd, cls);
+                commitChanges(db, next, user, addTeacher(next, tea), "添加教师", id);
+            }
+        } else if (n == 3) {
+            if (confirmDelete("学生 " + id + " 和全部相关成绩"))
+                commitChanges(db, next, user, removeStudent(next, id), "删除学生", id);
+        } else if (n == 5) {
+            if (confirmDelete("教师 " + id))
+                commitChanges(db, next, user, removeTeacher(next, id), "删除教师", id);
+        } else if (readField("新密码", pwd)) {
+            commitChanges(db, next, user, resetPassword(next, id, pwd), "重置密码", id);
+        }
+    }
+}
+
+static void manageData(DataStore& db, const Admin& user) {
+    while (cin) {
+        cout << "\n---- 数据管理 ----" << endl;
+        showCourses(db);
+        cout << "1. 查看全部成绩  2. 修改学生资料  3. 新增课程\n"
+             << "4. 删除课程  5. 录入或修改成绩  6. 删除成绩  0. 返回\n请选择：";
+        int n = readChoice();
+        if (n == 0) return;
+        string id, code, field, value;
+        if (n == 1) {
+            cout << "学号\t\t课程号\t课程名\t成绩" << endl;
+            for (const auto& sc : db.scores())
+                cout << sc.getStudentId() << '\t' << sc.getCourseCode() << '\t'
+                     << courseNameOf(db, sc.getCourseCode()) << '\t' << sc.getValue() << endl;
+            continue;
+        }
+        if (n < 2 || n > 6) { cout << "无效选项。" << endl; continue; }
+        if ((n == 2 || n >= 5) && !readField("学号", id)) continue;
+        if (n == 2) {
+            if (!readField("字段（phone / className / grade / gender）", field)
+                || !readField("新值", value)) continue;
+            if (editStudentInfo(db, id, field, value)) {
+                record(user, "修改学生资料", id + " " + field);
+                cout << "修改成功。" << endl;
+            } else cout << "修改失败，请检查学号、字段或文件。" << endl;
+            continue;
+        }
+        if (!readField("课程号", code)) continue;
+        DataStore next = db;
+        if (n == 3) {
+            if (!validCode(code) || code == "0" || code == "all") {
+                cout << "课程号无效。" << endl;
+                continue;
+            }
+            if (readField("课程名", value))
+                commitChanges(db, next, user, addCourse(next, Course(code, value)), "添加课程", code);
+        } else if (n == 4) {
+            if (confirmDelete("课程 " + code + " 和全部相关成绩"))
+                commitChanges(db, next, user, removeCourse(next, code), "删除课程", code);
+        } else if (n == 5) {
+            double score;
+            cout << "成绩（0-100）：";
+            if (!readNumber(score) || !(score >= 0 && score <= 100)) {
+                cout << "分数无效。" << endl;
+                continue;
+            }
+            commitChanges(db, next, user, addScore(next, id, code, score), "录入成绩", id + " " + code);
+        } else if (confirmDelete(id + " 的 " + code + " 成绩")) {
+            commitChanges(db, next, user, removeScore(next, id, code), "删除成绩", id + " " + code);
+        }
+    }
+}
+
+static void adminReport(const DataStore& db, const Admin& user) {
+    cout << "1. 个人成绩单  2. 班级成绩单  0. 返回：";
+    int n = readChoice();
+    string key;
+    if (n == 1 && readField("学号", key)) exportPersonal(db, user, key);
+    if (n == 2 && readField("班级", key)) exportClass(db, user, key);
+}
+
+static void showAnalysis(const DataStore& db, bool chart) {
+    string cls, code;
+    if (!readField("班级", cls)) return;
+    if (searchStudents(db, cls, "").empty()) {
+        cout << "该班暂无学生。" << endl;
+        return;
+    }
+    if (chart) {
+        showCourses(db);
+        if (readField("课程号", code)) showClassChart(db, cls, code);
+    } else {
+        vector<string> names = getFailingStudents(db, cls);
+        cout << "不及格预警（任意一科低于 60 分）：";
+        if (names.empty()) cout << "无";
+        for (const auto& name : names) cout << ' ' << name;
+        cout << endl;
+    }
+}
 
 void adminMenu(DataStore& db, Admin& adm) {
-    while (true) {
-        cout << "\n---- 管理员端 ----" << endl;
-        cout << "（下一步实现：账号管理、权限、全量数据、导入导出、日志）" << endl;
-        cout << "0. 退出登录" << endl;
-        cout << "请选择：";
-
-        int choice = readChoice();
-        if (choice == 0) return;
-        cout << "该功能还没接上，先退出吧。" << endl;
+    if (!checkPermission(adm.getRole(), "manage")) return;
+    // 保存副本时会替换账号列表，用独立的登录信息记日志。
+    const Admin user = adm;
+    while (cin) {
+        cout << "\n---- 管理员端 ----\n"
+             << "1. 账号管理与密码重置\n2. 学生、课程与成绩管理\n"
+             << "3. 批量导入成绩\n4. 导出成绩单\n5. 班级分数分布图\n"
+             << "6. 不及格预警\n7. 查看操作日志\n0. 退出登录\n请选择：";
+        int n = readChoice();
+        if (n == 0) return;
+        if (n == 1) manageAccounts(db, user);
+        else if (n == 2) manageData(db, user);
+        else if (n == 3) {
+            string path;
+            cout << "成绩文件路径（每行 学号|课程号|分数，同一科目覆盖原分数）：";
+            if (!getline(cin >> ws, path)) return;
+            if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+                path = path.substr(1, path.size() - 2);
+            DataStore next = db;
+            if (importScores(next, path))
+                commitChanges(db, next, user, true, "导入成绩", "批量导入");
+            else cout << "未导入成绩，请检查文件和有效记录。" << endl;
+        } else if (n == 4) adminReport(db, user);
+        else if (n == 5 || n == 6) showAnalysis(db, n == 5);
+        else if (n == 7) {
+            ifstream logs("data/logs.txt");
+            if (!logs) cout << "暂无日志或文件无法打开。" << endl;
+            string line;
+            while (getline(logs, line)) cout << line << endl;
+        } else cout << "无效选项。" << endl;
     }
 }
