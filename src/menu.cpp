@@ -4,6 +4,7 @@
 #include <iostream>
 #include <fstream>
 #include <utility>
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 #include <direct.h>   // _mkdir
@@ -240,23 +241,56 @@ static void teacherScoreEntry(DataStore& db, const Teacher& tea) {
         cout << "录入失败，请检查课程号或数据文件。" << endl;
 }
 
-static void teacherRank(DataStore& db, const Teacher& tea) {
-    vector<RankItem> list = rankByTotal(db, tea.getClassName());
-    if (list.empty()) {
-        cout << "本班暂无成绩。" << endl;
-        return;
+// 排名在降序时计算，升序只改变显示顺序。
+static void ranking(ostream& out, const DataStore& db, const string& cls,
+                    int mode, const string& code="", bool ascending=false) {
+    auto rows = rankByTotal(db, cls);
+    if (mode == 2) {
+        for (auto& r : rows) r.total = getStudentAverage(db, r.studentId);
+    } else if (mode == 3) {
+        vector<RankItem> subject;
+        for (auto r : rows)
+            for (const auto& sc : getScoresByStudent(db, r.studentId))
+                if (sc.getCourseCode() == code) {
+                    r.total = sc.getValue();
+                    subject.push_back(r);
+                    break;
+                }
+        rows.swap(subject);
     }
+    sort(rows.begin(), rows.end(), [](const RankItem& x, const RankItem& y) {
+        return x.total > y.total;
+    });
+    size_t first = 0;
+    for (size_t i=0; i<rows.size(); ++i) {
+        while (rows[first].total > rows[i].total + 1e-9) ++first;
+        rows[i].rank = int(first)+1;
+    }
+    if (ascending) reverse(rows.begin(), rows.end());
+    out << "\n名次\t学号\t姓名\t"
+        << (mode==1 ? "总分" : mode==2 ? "平均分" : courseNameOf(db,code)) << endl;
+    if (rows.empty()) out << "暂无成绩，请核对课程号。" << endl;
+    for (const auto& r : rows)
+        out << r.rank << '\t' << r.studentId << '\t' << r.name << '\t' << r.total << endl;
+}
 
-    cout << "\n名次\t学号\t\t姓名\t总分" << endl;
-    for (const auto& r : list)
-        cout << r.rank << '\t' << r.studentId << '\t' << r.name << '\t' << r.total << endl;
-
-    cout << "\n1. 按升序再看一遍   0. 返回：";
-    int c = readChoice();
-    if (c == 1) {
-        cout << "\n名次\t学号\t\t姓名\t总分" << endl;
-        for (auto it = list.rbegin(); it != list.rend(); ++it)
-            cout << it->rank << '\t' << it->studentId << '\t' << it->name << '\t' << it->total << endl;
+static void teacherRank(DataStore& db, const Teacher& tea) {
+    int mode = 1;
+    bool ascending = false;
+    string code;
+    while (cin) {
+        ranking(cout, db, tea.getClassName(), mode, code, ascending);
+        cout << "1. 切换升降序  2. 平均分  3. 单科  4. 总分  0. 返回：";
+        int n = readChoice();
+        if (!n) return;
+        if (n == 1) ascending = !ascending;
+        if (n == 2 || n == 4) mode = n == 2 ? 2 : 1;
+        if (n == 3) {
+            showCourses(db);
+            cout << "课程号：";
+            if (!(cin >> code)) return;
+            mode = 3;
+        }
     }
 }
 
@@ -280,6 +314,44 @@ static void teacherStats(DataStore& db, const Teacher& tea) {
     if (!any) cout << "没有这门课。" << endl;
 }
 
+static bool classTables(const DataStore& db, const string& cls) {
+    string prefix = "exports/class-" + cls + "-";
+    ofstream people(prefix+"students.txt"), marks(prefix+"scores.txt"),
+             ranks(prefix+"ranks.txt"), stats(prefix+"stats.txt");
+    if (!people || !marks || !ranks || !stats) return false;
+    people << "学号\t姓名\t性别\t年级\t班级\t电话\n";
+    marks << "学号\t姓名";
+    for (const auto& c : db.courses()) marks << '\t' << c.getName();
+    marks << "\t总分\t平均分\n";
+    for (const auto& s : searchStudents(db,cls,"")) {
+        people << s.getId() << '\t' << s.getName() << '\t' << s.getGender()
+               << '\t' << s.getGrade() << '\t' << cls << '\t' << s.getPhone() << '\n';
+        marks << s.getId() << '\t' << s.getName();
+        auto list = getScoresByStudent(db,s.getId());
+        for (const auto& c : db.courses()) {
+            marks << '\t';
+            auto it = find_if(list.begin(),list.end(),[&](const Score& sc){
+                return sc.getCourseCode()==c.getCode();
+            });
+            if (it == list.end()) marks << "未录入";
+            else marks << it->getValue();
+        }
+        marks << '\t' << getStudentTotal(db,s.getId()) << '\t'
+              << getStudentAverage(db,s.getId()) << '\n';
+    }
+    ranking(ranks,db,cls,1);
+    ranking(ranks,db,cls,2);
+    stats << "课程\t平均分\t最高分\t最低分\t及格\t不及格\t及格率\n";
+    for (const auto& c : db.courses()) {
+        ranking(ranks,db,cls,3,c.getCode());
+        auto v = calcClassStats(db,cls,c.getCode());
+        stats << c.getName() << '\t' << fmt1(v.avg) << '\t' << v.max << '\t' << v.min
+              << '\t' << v.passCount << '\t' << v.failCount << '\t' << fmt1(v.passRate) << "%\n";
+    }
+    people.close(); marks.close(); ranks.close(); stats.close();
+    return people && marks && ranks && stats;
+}
+
 static void exportClass(const DataStore& db, const User& user, const string& cls) {
     if (!validCode(cls) || searchStudents(db, cls, "").empty()) {
         cout << "未找到该班级的学生。" << endl;
@@ -287,8 +359,9 @@ static void exportClass(const DataStore& db, const User& user, const string& cls
     }
     _mkdir("exports");
     string path = "exports/class-" + cls + ".txt";
-    if (exportClassReport(db, cls, path)) {
+    if (exportClassReport(db, cls, path) && classTables(db,cls)) {
         cout << "已导出：" << path << endl;
+        cout << "另存学生信息、全科成绩、排名和统计表到 exports 目录。" << endl;
         record(user, "导出班级成绩单", path);
     } else {
         cout << "导出失败。" << endl;
