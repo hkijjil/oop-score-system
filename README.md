@@ -16,7 +16,7 @@
 
 - **学生**：个人信息、成绩查询（单科/总分/平均）、班级排名、修改密码
 - **教师**：学生信息管理（查询/检索/编辑）、成绩录入与修改（0–100 校验）、班级排名、班级统计（平均/最高/最低/及格率）、导出成绩单
-- **管理员**：账号管理、权限管控、全量数据管理、批量导入导出、操作日志、可视化统计、不及格预警
+- **管理员**：目前可以登录、退出。账号管理、权限管控、全量数据管理、批量导入导出、操作日志、可视化统计和不及格预警待接入。
 
 ## 目录
 
@@ -29,10 +29,11 @@
 
 ## 编译运行
 
-需要 g++（MinGW）。在项目根目录执行：
+需要 g++（MinGW）。在项目根目录用 PowerShell 执行。当前版本按下列清单编译，`advanced.cpp` 的重复定义见[联调记录](docs/联调记录.md)。
 
 ```
-g++ src\store.cpp src\auth.cpp src\student.cpp src\teacher.cpp src\menu.cpp src\main.cpp -o bin\score_system.exe -finput-charset=UTF-8 -fexec-charset=GBK
+New-Item -ItemType Directory -Force bin
+g++ src\store.cpp src\auth.cpp src\student.cpp src\teacher.cpp src\menu.cpp src\main.cpp -o bin\score_system.exe -finput-charset=UTF-8 -fexec-charset=GBK -std=c++11
 bin\score_system.exe
 ```
 
