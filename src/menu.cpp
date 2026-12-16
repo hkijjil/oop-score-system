@@ -6,6 +6,7 @@
 #include <utility>
 #include <algorithm>
 #include <set>
+#include <windows.h>
 #include <iomanip>
 #include <sstream>
 #include <direct.h>   // _mkdir
@@ -43,6 +44,16 @@ static void record(const User& user, const string& action, const string& detail)
     logAction(user.getId(), user.roleName(), action, detail);
 }
 
+// Windows 控制台用红色提示，重定向到文件时保留文字标记。
+static void warnFail(const string& text) {
+    HANDLE handle=GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    bool console=GetConsoleScreenBufferInfo(handle,&info);
+    if (console) SetConsoleTextAttribute(handle,FOREGROUND_RED|FOREGROUND_INTENSITY);
+    cout << "【不及格预警】" << text << endl;
+    if (console) SetConsoleTextAttribute(handle,info.wAttributes);
+}
+
 static void showMyScores(const DataStore& db, const Student& stu) {
     vector<Score> list = getScoresByStudent(db, stu.getId());
     if (list.empty()) {
@@ -50,6 +61,7 @@ static void showMyScores(const DataStore& db, const Student& stu) {
         return;
     }
     for (const auto& sc : list) {
+        if (sc.getValue()<60) warnFail(courseNameOf(db,sc.getCourseCode()));
         cout << "  " << courseNameOf(db, sc.getCourseCode())
              << "：" << sc.getValue() << " 分，单科第 "
              << getClassRankByCourse(db, stu.getId(), sc.getCourseCode()) << " 名" << endl;
@@ -395,7 +407,7 @@ void teacherMenu(DataStore& db, Teacher& tea) {
         cout << "3. 班级排名" << endl;
         cout << "4. 班级统计" << endl;
         cout << "5. 导出班级成绩单" << endl;
-        cout << "6. 修改密码" << endl;
+        cout << "6. 修改密码\n7. 本班不及格预警" << endl;
         cout << "0. 退出登录" << endl;
         cout << "请选择：";
 
@@ -409,6 +421,18 @@ void teacherMenu(DataStore& db, Teacher& tea) {
         case 4: teacherStats(db, tea); break;
         case 5: exportClass(db, tea, tea.getClassName()); break;
         case 6: changeMyPassword(db, tea); break;
+        case 7: {
+            int count=0;
+            for (const auto& s:searchStudents(db,tea.getClassName(),""))
+                for (const auto& sc:getScoresByStudent(db,s.getId()))
+                    if (sc.getValue()<60) {
+                        warnFail(s.getId()+" "+s.getName()+" "+courseNameOf(db,sc.getCourseCode())+" "+fmt1(sc.getValue()));
+                        ++count;
+                    }
+            if (!count) cout << "本班暂无不及格成绩。" << endl;
+            record(tea,"查询预警",tea.getClassName());
+            break;
+        }
         case 0: return;
         default: cout << "无效选项。" << endl;
         }
