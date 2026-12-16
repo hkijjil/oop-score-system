@@ -1,225 +1,239 @@
-#include "app.h"
 
+#include "app.h"
 #include <fstream>
 #include <algorithm>
-#include <sstream>
-#include <ctime>
 #include <iomanip>
-#include <iostream>
 
-bool addCourse(DataStore &db, const Course &c) {
-	auto &cs = db.courses();
-	for (const auto &item : cs) {
-		if (item.getCode() == c.getCode()) {
-			return false;
+User *login(DataStore &db, const string &id, const string &pwd) {
+	for (auto &s : db.students()) {
+		if (s.getId() == id && s.checkPassword(pwd)) {
+			return &s;
 		}
 	}
-	cs.push_back(c);
-	return true;
+	for (auto &t : db.teachers()) {
+		if (t.getId() == id && t.checkPassword(pwd)) {
+			return &t;
+		}
+	}
+	for (auto &a : db.admins()) {
+		if (a.getId() == id && a.checkPassword(pwd)) {
+			return &a;
+		}
+	}
+	return nullptr;
 }
 
-bool removeCourse(DataStore &db, const string &code) {
-	bool foundCourse = false;
-	auto &cs = db.courses();
-	for (auto it = cs.begin(); it != cs.end(); ) {
-		if (it->getCode() == code) {
-			it = cs.erase(it);
-			foundCourse = true;
-		} else {
-			++it;
+string courseNameOf(const DataStore &db, const string &courseCode) {
+	for (const auto &c : db.courses()) {
+		if (c.getCode() == courseCode) {
+			return c.getName();
 		}
 	}
-
-	auto &scs = db.scores();
-	for (auto it = scs.begin(); it != scs.end(); ) {
-		if (it->getCourseCode() == code) {
-			it = scs.erase(it);
-		} else {
-			++it;
-		}
-	}
-	return foundCourse;
+	return courseCode;
 }
 
-bool removeScore(DataStore &db, const string &studentId, const string &courseCode) {
-	auto &scs = db.scores();
-	for (auto it = scs.begin(); it != scs.end(); ) {
-		if (it->getStudentId() == studentId && it->getCourseCode() == courseCode) {
-			scs.erase(it);
-			return true;
+vector<Score> getScoresByStudent(const DataStore &db, const string &studentId) {
+	vector<Score> res;
+	for (const auto &sc : db.scores()) {
+		if (sc.getStudentId() == studentId) {
+			res.push_back(sc);
+		}
+	}
+	return res;
+}
+
+double getStudentTotal(const DataStore &db, const string &studentId) {
+	double sum = 0.0;
+	auto vec = getScoresByStudent(db, studentId);
+	for (const auto &s : vec) {
+		sum += s.getValue();
+	}
+	return sum;
+}
+
+double getStudentAverage(const DataStore &db, const string &studentId) {
+	auto vec = getScoresByStudent(db, studentId);
+	if (vec.empty())
+		return 0.0;
+	double sum = 0.0;
+	for (const auto &s : vec) {
+		sum += s.getValue();
+	}
+	return sum / vec.size();
+}
+
+int getClassRankByTotal(const DataStore &db, const string &studentId) {
+	// å…ˆæ‰¾è¯¥å­¦ç”Ÿï¼Œæ‹¿åˆ°ç­çº§
+	string targetClass;
+	bool foundStu = false;
+	for (const auto &stu : db.students()) {
+		if (stu.getId() == studentId) {
+			targetClass = stu.getClassName();
+			foundStu = true;
+			break;
+		}
+	}
+	if (!foundStu)
+		return -1;
+
+	vector<pair<double, string>> classTotal;
+	for (const auto &stu : db.students()) {
+		if (stu.getClassName() == targetClass) {
+			double t = getStudentTotal(db, stu.getId());
+			classTotal.emplace_back(t, stu.getId());
+		}
+	}
+	// é™åºæ’åº
+	sort(classTotal.begin(), classTotal.end(),
+	[](const pair<double, string> &a, const pair<double, string> &b) {
+		return a.first > b.first;
+	});
+	int rk = 1;
+	for (auto &item : classTotal) {
+		if (item.second == studentId) {
+			return rk;
+		}
+		rk++;
+	}
+	return -1;
+}
+
+vector<Student> searchStudents(const DataStore &db, const string &className, const string &keyword) {
+	vector<Student> out;
+	for (const auto &s : db.students()) {
+		if (s.getClassName() != className)
+			continue;
+		if (keyword.empty()) {
+			out.push_back(s);
 		} else {
-			++it;
+			if (s.getId().find(keyword) != string::npos || s.getName().find(keyword) != string::npos) {
+				out.push_back(s);
+			}
+		}
+	}
+	return out;
+}
+
+bool editStudentInfo(DataStore &db, const string &id, const string &field, const string &value) {
+	for (auto &s : db.students()) {
+		if (s.getId() == id) {
+			if (field == "phone") {
+				s.setPhone(value);
+				return true;
+			} else if (field == "className") {
+				s.setClassName(value);
+				return true;
+			} else if (field == "grade") {
+				s.setGrade(value);
+				return true;
+			} else if (field == "gender") {
+				s.setGender(value);
+				return true;
+			}
 		}
 	}
 	return false;
 }
 
-bool importScores(DataStore &db, const string &path) {
-	ifstream fin(path);
-	if (!fin.is_open()) {
-		cerr << "ÎŞ·¨´ò¿ªµ¼ÈëÎÄ¼ş£º" << path << endl;
+bool setScore(DataStore &db, const string &studentId, const string &courseCode, double value) {
+	if (value < 0 || value > 100)
 		return false;
-	}
-	string line;
-	int okCnt = 0;
-	while (getline(fin, line)) {
-		size_t p1 = line.find('|');
-		size_t p2 = line.find('|', p1 + 1);
-		if (p1 == string::npos || p2 == string::npos) {
-			cerr << "¸ñÊ½´íÎóÌø¹ıĞĞ£º" << line << endl;
-			continue;
-		}
-		string sid = line.substr(0, p1);
-		string cid = line.substr(p1 + 1, p2 - p1 - 1);
-		string valStr = line.substr(p2 + 1);
-
-		double scoreVal;
-		istringstream iss(valStr);
-		if (!(iss >> scoreVal)) {
-			cerr << "·ÖÊı½âÎöÊ§°ÜÌø¹ıĞĞ£º" << line << endl;
-			continue;
-		}
-		if (scoreVal < 0 || scoreVal > 100) {
-			cerr << "·ÖÊıÔ½½ç(0?100)Ìø¹ıĞĞ£º" << line << endl;
-			continue;
-		}
-		setScore(db, sid, cid, scoreVal);
-		okCnt++;
-	}
-	fin.close();
-	return okCnt > 0;
-}
-
-bool exportStudentReport(const DataStore &db, const string &studentId, const string &path) {
-	ofstream fout(path);
-	if (!fout.is_open()) {
-		cerr << "ÎŞ·¨´´½¨µ¼³öÎÄ¼ş£º" << path << endl;
-		return false;
-	}
-	const Student *targetStu = nullptr;
-	for (const auto &s : db.students()) {
-		if (s.getId() == studentId) {
-			targetStu = &s;
-			break;
+	auto &scVec = db.scores();
+	for (auto &sc : scVec) {
+		if (sc.getStudentId() == studentId && sc.getCourseCode() == courseCode) {
+			sc.setValue(value);
+			return true;
 		}
 	}
-	if (!targetStu) {
-		fout.close();
-		return false;
-	}
-
-	vector<Score> stuScores = getScoresByStudent(db, studentId);
-	double total = getStudentTotal(db, studentId);
-	double avg = getStudentAverage(db, studentId);
-
-	fout << "Ñ§ºÅ£º" << targetStu->getId() << endl;
-	fout << "ĞÕÃû£º" << targetStu->getName() << endl;
-	fout << "°à¼¶£º" << targetStu->getClassName() << endl;
-	fout << "----------¿Î³Ì³É¼¨----------" << endl;
-	for (const auto &sc : stuScores) {
-		string cName = courseNameOf(db, sc.getCourseCode());
-		fout << cName << "(" << sc.getCourseCode() << ")£º" << fixed << setprecision(1) << sc.getValue() << endl;
-	}
-	fout << "----------------------------" << endl;
-	fout << "×Ü·Ö£º" << fixed << setprecision(1) << total << endl;
-	fout << "Æ½¾ù·Ö£º" << fixed << setprecision(1) << avg << endl;
-	fout.close();
+	// ä¸å­˜åœ¨ï¼Œæ–°å¢æˆç»©è®°å½•
+	scVec.emplace_back(studentId, courseCode, value);
 	return true;
 }
 
-void logAction(const string &userId, const string &roleName, const string &action, const string &detail) {
-	ofstream fout("data/logs.txt", ios::app);
-	if (!fout.is_open()) {
-		cerr << "ÈÕÖ¾ÎÄ¼ş´ò¿ªÊ§°Ü" << endl;
-		return;
-	}
-	time_t now = time(nullptr);
-	tm *t = localtime(&now);
-	fout << setfill('0')
-	     << setw(4) << (t->tm_year + 1900) << "-"
-	     << setw(2) << (t->tm_mon + 1) << "-"
-	     << setw(2) << t->tm_mday << "|"
-	     << setw(2) << t->tm_hour << ":"
-	     << setw(2) << t->tm_min << ":"
-	     << setw(2) << t->tm_sec << "|"
-	     << userId << "|"
-	     << roleName << "|"
-	     << action << "|"
-	     << detail << endl;
-	fout.close();
-}
-
-void showClassChart(const DataStore &db, const string &className, const string &courseCode) {
-	int seg[5] = {0, 0, 0, 0, 0};
-	vector<double> validScores;
-
-	auto allStu = searchStudents(db, className, "");
-	for (const auto &stu : allStu) {
-		for (const auto &sc : db.scores()) {
-			if (sc.getStudentId() == stu.getId() && sc.getCourseCode() == courseCode) {
-				double v = sc.getValue();
-				validScores.push_back(v);
-				if (v < 60)
-					seg[0]++;
-				else if (v < 70)
-					seg[1]++;
-				else if (v < 80)
-					seg[2]++;
-				else if (v < 90)
-					seg[3]++;
-				else
-					seg[4]++;
-			}
+vector<RankItem> rankByTotal(const DataStore &db, const string &className) {
+	vector<RankItem> list;
+	for (const auto &stu : db.students()) {
+		if (stu.getClassName() == className) {
+			RankItem ri;
+			ri.studentId = stu.getId();
+			ri.name = stu.getName();
+			ri.total = getStudentTotal(db, stu.getId());
+			list.push_back(ri);
 		}
 	}
-
-	cout << "=====¿Î³Ì·ÖÊı·Ö²¼Öù×´Í¼=====" << endl;
-	cout << "0?59   : " << string(seg[0], '#') << " (" << seg[0] << "ÈË)" << endl;
-	cout << "60?69  : " << string(seg[1], '#') << " (" << seg[1] << "ÈË)" << endl;
-	cout << "70?79  : " << string(seg[2], '#') << " (" << seg[2] << "ÈË)" << endl;
-	cout << "80?89  : " << string(seg[3], '#') << " (" << seg[3] << "ÈË)" << endl;
-	cout << "90?100 : " << string(seg[4], '#') << " (" << seg[4] << "ÈË)" << endl;
-
-	if (validScores.empty()) {
-		cout << "¸Ã°à¼¶¸Ã¿Î³ÌÔİÎŞ³É¼¨Êı¾İ" << endl;
-		return;
+	sort(list.begin(), list.end(), [](const RankItem & a, const RankItem & b) {
+		return a.total > b.total;
+	});
+	// å¡«å……rank
+	for (int i = 0; i < (int)list.size(); i++) {
+		list[i].rank = i + 1;
 	}
-	double maxv = *max_element(validScores.begin(), validScores.end());
-	double minv = *min_element(validScores.begin(), validScores.end());
-	double sumv = 0;
-	int pass = 0;
-	for (auto s : validScores) {
-		sumv += s;
-		if (s >= 60)
-			pass++;
-	}
-	double avgv = sumv / validScores.size();
-	double passRate = 100.0 * pass / validScores.size();
-	int failCnt = validScores.size() - pass;
-
-	cout << "×î¸ß·Ö:" << fixed << setprecision(1) << maxv
-	     << " ×îµÍ·Ö:" << minv
-	     << " Æ½¾ù·Ö:" << avgv << endl;
-	cout << "¼°¸ñÂÊ:" << passRate << "% ²»¼°¸ñÈËÊı:" << failCnt << endl;
+	return list;
 }
 
-vector<string> getFailingStudents(const DataStore &db, const string &className) {
-	vector<string> res;
-	auto allStu = searchStudents(db, className, "");
-	for (const auto &stu : allStu) {
-		bool hasFail = false;
+ClassStats calcClassStats(const DataStore &db, const string &className, const string &courseCode) {
+	ClassStats st;
+	vector<double> scores;
+	// éå†ç­çº§æ‰€æœ‰å­¦ç”Ÿ
+	for (const auto &stu : db.students()) {
+		if (stu.getClassName() != className)
+			continue;
+		// æ‰¾è¯¥å­¦ç”Ÿè¿™é—¨è¯¾æˆç»©
 		for (const auto &sc : db.scores()) {
-			if (sc.getStudentId() == stu.getId() && sc.getValue() < 60) {
-				hasFail = true;
+			if (sc.getStudentId() == stu.getId() && sc.getCourseCode() == courseCode) {
+				scores.push_back(sc.getValue());
 				break;
 			}
 		}
-		if (hasFail) {
-			res.push_back(stu.getName());
-		}
 	}
-	sort(res.begin(), res.end());
-	auto last = unique(res.begin(), res.end());
-	res.erase(last, res.end());
-	return res;
+	if (scores.empty())
+		return st;
+
+	double sum = 0;
+	st.max = -1;
+	st.min = 101;
+	st.passCount = 0;
+	st.failCount = 0;
+	for (auto v : scores) {
+		sum += v;
+		if (v > st.max)
+			st.max = v;
+		if (v < st.min)
+			st.min = v;
+		if (v >= 60)
+			st.passCount++;
+		else
+			st.failCount++;
+	}
+	st.avg = sum / scores.size();
+	st.passRate = static_cast<double>(st.passCount) / scores.size();
+	return st;
+}
+
+bool exportClassReport(const DataStore &db, const string &className, const string &path) {
+	ofstream f(path);
+	if (!f.is_open())
+		return false;
+	auto stus = searchStudents(db, className, "");
+	f << "ç­çº§:" << className << "\n";
+	f << "å­¦å·|å§“å|æ€»åˆ†|æ’å\n";
+	auto rankList = rankByTotal(db, className);
+	for (auto &ri : rankList) {
+		f << ri.studentId << "|" << ri.name << "|"
+		  << fixed << setprecision(1) << ri.total << "|" << ri.rank << "\n";
+	}
+	f.close();
+	return true;
+}
+
+void studentMenu(DataStore &db, Student &stu) {
+	// èœå•é€»è¾‘ï¼Œè¿™é‡Œåªå ä½ï¼Œå…·ä½“äº¤äº’mainè°ƒç”¨æ–¹å®ç°
+}
+
+void teacherMenu(DataStore &db, Teacher &tea) {
+
+}
+
+void adminMenu(DataStore &db, Admin &adm) {
+
 }
