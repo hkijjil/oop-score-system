@@ -1,62 +1,571 @@
-// student.cpp —— 学生端查询函数（接口约定 v1 的实现）
-#include "app.h"
+// 文件：student.cpp
+// 模块：学生端查询 + 学业统计 + 数据导出 + 账号管理 + 权限管控 + 修改密码
+// 组员：刘一琪（第 9 组）
+// 说明：只使用 models.h / store.h 已提供的接口，不修改数据层，也不定义 main。
+//       本文件按 C++11 标准编写，只依赖 STL。
+
+#include "models.h"
+
+// 接口约定中 core classes 位于 models.h；如果实际工程把 DataStore 单独放在
+// store.h 里，这里会自动包含，避免两套目录布局下出现编译差异。
+#if defined(__has_include)
+#  if __has_include("store.h")
+#    include "store.h"
+#  endif
+#endif
 
 #include <algorithm>
+#include <cstddef>
+#include <fstream>
+#include <iomanip>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <vector>
 
-string courseNameOf(const DataStore& db, const string& courseCode) {
-    for (const auto& c : db.courses())
-        if (c.getCode() == courseCode) return c.getName();
-    return courseCode;
+namespace {
+
+// 浮点总分比较容差，避免小数求和误差把同分学生拆成不同名次。
+const double kTieEpsilon = 1e-9;
+
+// 按学号查找学生，找不到返回空指针。
+const Student* findStudentById(const DataStore& db, const std::string& studentId) {
+    const std::vector<Student>& all = db.students();
+    for (std::vector<Student>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getId() == studentId) {
+            return &(*it);
+        }
+    }
+    return 0;
 }
 
-vector<Score> getScoresByStudent(const DataStore& db, const string& studentId) {
-    vector<Score> result;
-    for (const auto& sc : db.scores())
-        if (sc.getStudentId() == studentId) result.push_back(sc);
+// 统计某个学生已录入的成绩条数。
+std::size_t countScoresByStudent(const DataStore& db, const std::string& studentId) {
+    std::size_t count = 0;
+    const std::vector<Score>& scores = db.scores();
+    for (std::vector<Score>::const_iterator it = scores.begin(); it != scores.end(); ++it) {
+        if (it->getStudentId() == studentId) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// 按课程号查找课程，找不到返回空指针。
+const Course* findCourseByCode(const DataStore& db, const std::string& courseCode) {
+    const std::vector<Course>& all = db.courses();
+    for (std::vector<Course>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getCode() == courseCode) {
+            return &(*it);
+        }
+    }
+    return 0;
+}
+
+// 取课程显示名；课程表里没有该课程时退化为课程号，保证导出不崩溃。
+std::string courseDisplayName(const DataStore& db, const std::string& courseCode) {
+    const Course* course = findCourseByCode(db, courseCode);
+    return course == 0 ? courseCode : course->getName();
+}
+
+// 查找某个学生在某门课上的第一条成绩记录；数据正常时每个学生每门课只有一条。
+const Score* findScoreByStudentAndCourse(const DataStore& db,
+                                         const std::string& studentId,
+                                         const std::string& courseCode) {
+    const std::vector<Score>& all = db.scores();
+    for (std::vector<Score>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getStudentId() == studentId && it->getCourseCode() == courseCode) {
+            return &(*it);
+        }
+    }
+    return 0;
+}
+
+// 单科成绩转绩点：60 分及以上为 (成绩 - 50) / 10，低于 60 分为 0。
+// 例：60 分 -> 1.0，80 分 -> 3.0，100 分 -> 5.0。
+double scoreToGradePoint(double value) {
+    if (value < 60.0) {
+        return 0.0;
+    }
+    if (value > 100.0) {
+        value = 100.0;
+    }
+    return (value - 50.0) / 10.0;
+}
+
+// 把学生个人信息按“字段：值”的格式写入流，个人信息查看和成绩报告共用。
+void writeStudentProfile(std::ostream& out, const Student& student) {
+    out << "学号：" << student.getId() << "\n"
+        << "姓名：" << student.getName() << "\n"
+        << "性别：" << student.getGender() << "\n"
+        << "年级：" << student.getGrade() << "\n"
+        << "班级：" << student.getClassName() << "\n"
+        << "联系电话：" << student.getPhone() << "\n";
+}
+
+// 在 DataStore 中找到与传入登录对象对应的正式账号，角色和账号都要匹配。
+User* findStoredUser(DataStore& db, const User& user) {
+    const std::string& id = user.getId();
+    const Role role = user.getRole();
+
+    if (role == Role::STUDENT) {
+        std::vector<Student>& all = db.students();
+        for (std::vector<Student>::iterator it = all.begin(); it != all.end(); ++it) {
+            if (it->getId() == id) {
+                return &(*it);
+            }
+        }
+    } else if (role == Role::TEACHER) {
+        std::vector<Teacher>& all = db.teachers();
+        for (std::vector<Teacher>::iterator it = all.begin(); it != all.end(); ++it) {
+            if (it->getId() == id) {
+                return &(*it);
+            }
+        }
+    } else if (role == Role::ADMIN) {
+        std::vector<Admin>& all = db.admins();
+        for (std::vector<Admin>::iterator it = all.begin(); it != all.end(); ++it) {
+            if (it->getId() == id) {
+                return &(*it);
+            }
+        }
+    }
+    return 0;
+}
+
+// 判断某个账号是否已经存在（只在本角色列表中查重）。
+template <typename T>
+bool hasAccountId(const std::vector<T>& accounts, const std::string& id) {
+    for (typename std::vector<T>::const_iterator it = accounts.begin();
+         it != accounts.end(); ++it) {
+        if (it->getId() == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+// —— 学生端查询 ——
+
+// 返回该学生全部成绩的副本，保持 scores.txt 中的原始顺序。
+std::vector<Score> getScoresByStudent(const DataStore& db,
+                                      const std::string& studentId) {
+    std::vector<Score> result;
+    const std::vector<Score>& all = db.scores();
+    for (std::vector<Score>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getStudentId() == studentId) {
+            result.push_back(*it);
+        }
+    }
     return result;
 }
 
-double getStudentTotal(const DataStore& db, const string& studentId) {
-    double total = 0;
-    for (const auto& sc : db.scores())
-        if (sc.getStudentId() == studentId) total += sc.getValue();
+// 筛选某个学生的单科成绩，支持导出单科成绩单。
+std::vector<Score> getScoresByStudentAndCourse(const DataStore& db,
+                                               const std::string& studentId,
+                                               const std::string& courseCode) {
+    std::vector<Score> result;
+    const std::vector<Score>& all = db.scores();
+    for (std::vector<Score>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getStudentId() == studentId && it->getCourseCode() == courseCode) {
+            result.push_back(*it);
+        }
+    }
+    return result;
+}
+
+// 总分；没有成绩时为 0。
+double getStudentTotal(const DataStore& db, const std::string& studentId) {
+    double total = 0.0;
+    const std::vector<Score>& all = db.scores();
+    for (std::vector<Score>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getStudentId() == studentId) {
+            total += it->getValue();
+        }
+    }
     return total;
 }
 
-double getStudentAverage(const DataStore& db, const string& studentId) {
-    int count = 0;
-    for (const auto& sc : db.scores())
-        if (sc.getStudentId() == studentId) ++count;
-    if (count == 0) return 0;
-    return getStudentTotal(db, studentId) / count;
+// 平均分；没有成绩时返回 0，避免除以 0。
+double getStudentAverage(const DataStore& db, const std::string& studentId) {
+    const std::size_t count = countScoresByStudent(db, studentId);
+    if (count == 0) {
+        return 0.0;
+    }
+    return getStudentTotal(db, studentId) / static_cast<double>(count);
 }
 
-int getClassRankByTotal(const DataStore& db, const string& studentId) {
-    // 先找到这个学生属于哪个班
-    string cls;
-    for (const auto& s : db.students()) {
-        if (s.getId() == studentId) {
-            cls = s.getClassName();
+// 个人绩点：各科绩点等权平均；没有成绩时返回 0。
+double getStudentGPA(const DataStore& db, const std::string& studentId) {
+    double sum = 0.0;
+    std::size_t count = 0;
+    const std::vector<Score>& all = db.scores();
+    for (std::vector<Score>::const_iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getStudentId() == studentId) {
+            sum += scoreToGradePoint(it->getValue());
+            ++count;
+        }
+    }
+    if (count == 0) {
+        return 0.0;
+    }
+    return sum / static_cast<double>(count);
+}
+
+// 同班（className 相同）按总分降序排名。
+// 采用竞赛排名：同分同名次，后续名次跳过（例如 1、1、3）。
+// 学生不存在或没有任何成绩时返回 0；没有成绩的同班同学不参与排名。
+int getClassRankByTotal(const DataStore& db, const std::string& studentId) {
+    const Student* target = findStudentById(db, studentId);
+    if (target == 0) {
+        return 0;
+    }
+    if (countScoresByStudent(db, studentId) == 0) {
+        return 0;
+    }
+
+    const std::string className = target->getClassName();
+    const double targetTotal = getStudentTotal(db, studentId);
+    const std::vector<Student>& allStudents = db.students();
+
+    int higherCount = 0;
+    for (std::vector<Student>::const_iterator it = allStudents.begin();
+         it != allStudents.end(); ++it) {
+        if (it->getId() == studentId) {
+            continue;
+        }
+        if (it->getClassName() != className) {
+            continue;
+        }
+        if (countScoresByStudent(db, it->getId()) == 0) {
+            continue;
+        }
+
+        const double otherTotal = getStudentTotal(db, it->getId());
+        if (otherTotal > targetTotal + kTieEpsilon) {
+            ++higherCount;
+        }
+    }
+    return higherCount + 1;
+}
+
+// 同班按平均分降序排名，口径与总分排名一致：并列同名次、后续名次跳过。
+int getClassRankByAverage(const DataStore& db, const std::string& studentId) {
+    const Student* target = findStudentById(db, studentId);
+    if (target == 0) {
+        return 0;
+    }
+    if (countScoresByStudent(db, studentId) == 0) {
+        return 0;
+    }
+
+    const std::string className = target->getClassName();
+    const double targetAverage = getStudentAverage(db, studentId);
+    const std::vector<Student>& allStudents = db.students();
+
+    int higherCount = 0;
+    for (std::vector<Student>::const_iterator it = allStudents.begin();
+         it != allStudents.end(); ++it) {
+        if (it->getId() == studentId) {
+            continue;
+        }
+        if (it->getClassName() != className) {
+            continue;
+        }
+        if (countScoresByStudent(db, it->getId()) == 0) {
+            continue;
+        }
+
+        const double otherAverage = getStudentAverage(db, it->getId());
+        if (otherAverage > targetAverage + kTieEpsilon) {
+            ++higherCount;
+        }
+    }
+    return higherCount + 1;
+}
+
+// 同班单科排名：只比较同班、且该门课有成绩的学生；本人没有该科成绩时返回 0。
+int getClassRankByCourse(const DataStore& db, const std::string& studentId,
+                         const std::string& courseCode) {
+    const Student* target = findStudentById(db, studentId);
+    if (target == 0) {
+        return 0;
+    }
+    const Score* targetScore = findScoreByStudentAndCourse(db, studentId, courseCode);
+    if (targetScore == 0) {
+        return 0;
+    }
+
+    const std::string className = target->getClassName();
+    const std::vector<Student>& allStudents = db.students();
+
+    int higherCount = 0;
+    for (std::vector<Student>::const_iterator it = allStudents.begin();
+         it != allStudents.end(); ++it) {
+        if (it->getId() == studentId) {
+            continue;
+        }
+        if (it->getClassName() != className) {
+            continue;
+        }
+
+        const Score* otherScore = findScoreByStudentAndCourse(db, it->getId(), courseCode);
+        if (otherScore == 0) {
+            continue;
+        }
+        if (otherScore->getValue() > targetScore->getValue() + kTieEpsilon) {
+            ++higherCount;
+        }
+    }
+    return higherCount + 1;
+}
+
+// —— 个人信息查看与数据导出 ——
+
+// 返回可直接输出的个人信息文本；学生不存在时返回空字符串。
+std::string formatStudentProfile(const DataStore& db, const std::string& studentId) {
+    const Student* student = findStudentById(db, studentId);
+    if (student == 0) {
+        return "";
+    }
+    std::ostringstream out;
+    writeStudentProfile(out, *student);
+    return out.str();
+}
+
+// 导出学生个人全部成绩报告。
+// 学生存在且文件可以写入时返回 true；没有成绩时仍会生成报告，并在报告里写“暂无成绩”。
+bool exportStudentReport(const DataStore& db, const std::string& studentId,
+                         const std::string& path) {
+    const Student* student = findStudentById(db, studentId);
+    if (student == 0) {
+        return false;
+    }
+
+    std::ofstream out(path.c_str(), std::ios::out | std::ios::trunc);
+    if (!out) {
+        return false;
+    }
+
+    const std::vector<Score> scores = getScoresByStudent(db, studentId);
+
+    out << "================ 学生成绩报告 ================\n";
+    writeStudentProfile(out, *student);
+
+    out << "\n================ 成绩明细 ================\n";
+    if (scores.empty()) {
+        out << "暂无已录入成绩。\n";
+    } else {
+        out << "课程号\t课程名\t成绩\n";
+        out << std::fixed << std::setprecision(2);
+        for (std::vector<Score>::const_iterator it = scores.begin(); it != scores.end(); ++it) {
+            out << it->getCourseCode() << "\t"
+                << courseDisplayName(db, it->getCourseCode()) << "\t"
+                << it->getValue() << "\n";
+        }
+    }
+
+    out << "\n================ 学业统计 ================\n";
+    out << std::fixed << std::setprecision(2);
+    out << "总分：" << getStudentTotal(db, studentId) << "\n";
+    out << "平均分：" << getStudentAverage(db, studentId) << "\n";
+    out << "绩点：" << getStudentGPA(db, studentId) << "\n";
+    out << "班级总分排名：" << getClassRankByTotal(db, studentId) << "\n";
+    out << "班级平均分排名：" << getClassRankByAverage(db, studentId) << "\n";
+
+    out << "\n================ 单科排名 ================\n";
+    if (scores.empty()) {
+        out << "暂无。\n";
+    } else {
+        for (std::vector<Score>::const_iterator it = scores.begin(); it != scores.end(); ++it) {
+            out << it->getCourseCode() << "\t"
+                << courseDisplayName(db, it->getCourseCode()) << "\t"
+                << getClassRankByCourse(db, studentId, it->getCourseCode()) << "\n";
+        }
+    }
+
+    out << "\n说明：绩点为各科绩点的等权平均；单科成绩 60 分及以上时绩点为 (成绩-50)/10，"
+        << "低于 60 分为 0。\n";
+
+    out.close();
+    return !out.fail();
+}
+
+// 导出学生个人单科成绩报告；学生、成绩记录不存在或文件无法写入时返回 false。
+bool exportStudentCourseReport(const DataStore& db, const std::string& studentId,
+                               const std::string& courseCode, const std::string& path) {
+    const Student* student = findStudentById(db, studentId);
+    if (student == 0) {
+        return false;
+    }
+
+    const std::vector<Score> scores = getScoresByStudentAndCourse(db, studentId, courseCode);
+    if (scores.empty()) {
+        return false;
+    }
+
+    std::ofstream out(path.c_str(), std::ios::out | std::ios::trunc);
+    if (!out) {
+        return false;
+    }
+
+    out << "================ 学生单科成绩报告 ================\n";
+    writeStudentProfile(out, *student);
+    out << "\n================ 单科成绩 ================\n";
+    out << "课程号：" << courseCode << "\n";
+    out << "课程名：" << courseDisplayName(db, courseCode) << "\n";
+    out << std::fixed << std::setprecision(2);
+    out << "成绩：" << scores.front().getValue() << "\n";
+    out << "班级单科排名：" << getClassRankByCourse(db, studentId, courseCode) << "\n";
+
+    out.close();
+    return !out.fail();
+}
+
+// —— 账号管理（以下函数只修改内存中的 DataStore，持久化由调用方统一 save）——
+
+// 学号为空或已存在时返回 false，否则加入学生列表。
+bool addStudent(DataStore& db, const Student& s) {
+    const std::string id = s.getId();
+    if (id.empty()) {
+        return false;
+    }
+    if (hasAccountId(db.students(), id)) {
+        return false;
+    }
+    db.students().push_back(s);
+    return true;
+}
+
+// 删除学生，并同时清理该学号对应的全部成绩。
+bool removeStudent(DataStore& db, const std::string& id) {
+    std::vector<Student>& all = db.students();
+    bool found = false;
+    for (std::vector<Student>::iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getId() == id) {
+            all.erase(it);
+            found = true;
             break;
         }
     }
-    if (cls.empty()) return 0;
-
-    // 收集同班同学的总分
-    vector<pair<string, double>> arr;
-    for (const auto& s : db.students()) {
-        if (s.getClassName() == cls)
-            arr.push_back(make_pair(s.getId(), getStudentTotal(db, s.getId())));
+    if (!found) {
+        return false;
     }
 
-    // 总分降序
-    sort(arr.begin(), arr.end(),
-         [](const pair<string, double>& a, const pair<string, double>& b) {
-             return a.second > b.second;
-         });
+    std::vector<Score>& scores = db.scores();
+    scores.erase(std::remove_if(scores.begin(), scores.end(),
+                                [&id](const Score& score) {
+                                    return score.getStudentId() == id;
+                                }),
+                 scores.end());
+    return true;
+}
 
-    for (size_t i = 0; i < arr.size(); ++i)
-        if (arr[i].first == studentId) return static_cast<int>(i) + 1;
+// 工号为空或已存在时返回 false，否则加入教师列表。
+bool addTeacher(DataStore& db, const Teacher& t) {
+    const std::string id = t.getId();
+    if (id.empty()) {
+        return false;
+    }
+    if (hasAccountId(db.teachers(), id)) {
+        return false;
+    }
+    db.teachers().push_back(t);
+    return true;
+}
 
-    return 0;
+// 删除教师账号；班级和成绩数据不属于教师账号本身，因此不在这里删除。
+bool removeTeacher(DataStore& db, const std::string& id) {
+    std::vector<Teacher>& all = db.teachers();
+    for (std::vector<Teacher>::iterator it = all.begin(); it != all.end(); ++it) {
+        if (it->getId() == id) {
+            all.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+// 在三种角色中按学生、教师、管理员顺序查找账号并重置密码。
+// 按接口约定假定不同角色的账号 ID 不会重复。
+bool resetPassword(DataStore& db, const std::string& id, const std::string& newPwd) {
+    if (id.empty() || newPwd.empty()) {
+        return false;
+    }
+
+    std::vector<Student>& students = db.students();
+    for (std::vector<Student>::iterator it = students.begin(); it != students.end(); ++it) {
+        if (it->getId() == id) {
+            it->setPassword(newPwd);
+            return true;
+        }
+    }
+
+    std::vector<Teacher>& teachers = db.teachers();
+    for (std::vector<Teacher>::iterator it = teachers.begin(); it != teachers.end(); ++it) {
+        if (it->getId() == id) {
+            it->setPassword(newPwd);
+            return true;
+        }
+    }
+
+    std::vector<Admin>& admins = db.admins();
+    for (std::vector<Admin>::iterator it = admins.begin(); it != admins.end(); ++it) {
+        if (it->getId() == id) {
+            it->setPassword(newPwd);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// —— 权限管控 ——
+
+// 学生：query；教师：query、score；管理员：query、score、manage。
+bool checkPermission(Role role, const std::string& action) {
+    if (role == Role::STUDENT) {
+        return action == "query";
+    }
+    if (role == Role::TEACHER) {
+        return action == "query" || action == "score";
+    }
+    if (role == Role::ADMIN) {
+        return action == "query" || action == "score" || action == "manage";
+    }
+    return false;
+}
+
+// —— 修改自己密码 ——
+
+// 旧密码不匹配或新密码为空时返回 false。
+// 成功时同时更新传入的登录对象和 DataStore 中的正式账号，并保存到 data 目录；
+// 若保存失败，则回滚内存密码，避免出现“内存已改、磁盘未改”的不一致。
+bool changePassword(DataStore& db, User& user, const std::string& oldPwd,
+                    const std::string& newPwd) {
+    if (!user.checkPassword(oldPwd)) {
+        return false;
+    }
+    if (newPwd.empty()) {
+        return false;
+    }
+
+    User* storedUser = findStoredUser(db, user);
+
+    // 登录对象可能只是登录时拷贝的一份 User 子类；真正要持久化的账号在 db 中。
+    if (storedUser != 0 && storedUser != &user) {
+        storedUser->setPassword(newPwd);
+    }
+    user.setPassword(newPwd);
+
+    if (!db.save("data")) {
+        if (storedUser != 0) {
+            storedUser->setPassword(oldPwd);
+        }
+        user.setPassword(oldPwd);
+        return false;
+    }
+    return true;
 }
