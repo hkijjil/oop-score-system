@@ -1,5 +1,5 @@
 // teacher.cpp —— 教师端业务函数
-#include "app.h"
+#include "modules.h"
 
 #include <algorithm>
 #include <ctime>
@@ -59,8 +59,8 @@ bool editStudentInfo(DataStore& db, const string& id, const string& field,
     return false;
 }
 
-// 录入 / 修改成绩
-bool setScore(DataStore& db, const string& studentId, const string& courseCode,
+// 批量导入和手动录入共用校验，按学号和课程号覆盖已有成绩。
+bool addScore(DataStore& db, const string& studentId, const string& courseCode,
               double value) {
     if (!(value >= 0 && value <= 100)) return false;
 
@@ -74,17 +74,20 @@ bool setScore(DataStore& db, const string& studentId, const string& courseCode,
 
     for (auto& sc : db.scores()) {
         if (sc.getStudentId() == studentId && sc.getCourseCode() == courseCode) {
-            double original = sc.getValue();
             sc.setValue(value);
-            if (db.save("data")) return true;
-            sc.setValue(original);
-            return false;
+            return true;
         }
     }
+    db.scores().emplace_back(studentId, courseCode, value);
+    return true;
+}
 
-    db.scores().push_back(Score(studentId, courseCode, value));
+bool setScore(DataStore& db, const string& studentId, const string& courseCode,
+              double value) {
+    vector<Score> original = db.scores();
+    if (!addScore(db, studentId, courseCode, value)) return false;
     if (db.save("data")) return true;
-    db.scores().pop_back();
+    db.scores().swap(original);
     return false;
 }
 
@@ -93,6 +96,7 @@ vector<RankItem> rankByTotal(const DataStore& db, const string& className) {
     vector<RankItem> list;
     for (const auto& s : db.students()) {
         if (s.getClassName() != className) continue;
+        if (getScoresByStudent(db, s.getId()).empty()) continue;
         RankItem item;
         item.studentId = s.getId();
         item.name = s.getName();
@@ -104,12 +108,11 @@ vector<RankItem> rankByTotal(const DataStore& db, const string& className) {
         return a.total > b.total;
     });
 
-    // 同分同名次
+    // 与学生端一样，忽略小数求和产生的微小误差。
+    size_t first = 0;
     for (size_t i = 0; i < list.size(); ++i) {
-        if (i > 0 && list[i].total == list[i - 1].total)
-            list[i].rank = list[i - 1].rank;
-        else
-            list[i].rank = static_cast<int>(i) + 1;
+        while (list[first].total > list[i].total + 1e-9) ++first;
+        list[i].rank = static_cast<int>(first) + 1;
     }
     return list;
 }
@@ -165,10 +168,11 @@ bool exportClassReport(const DataStore& db, const string& className,
 
     // 排名表
     out << "【总分排名】" << endl;
-    out << "名次\t学号\t\t姓名\t总分" << endl;
+    out << "名次\t学号\t\t姓名\t总分\t平均分" << endl;
     vector<RankItem> list = rankByTotal(db, className);
     for (const auto& r : list) {
-        out << r.rank << '\t' << r.studentId << '\t' << r.name << '\t' << r.total << endl;
+        out << r.rank << '\t' << r.studentId << '\t' << r.name << '\t' << r.total << '\t'
+            << getStudentAverage(db, r.studentId) << endl;
     }
 
     // 各科统计

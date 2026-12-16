@@ -4,16 +4,7 @@
 // 说明：只使用 models.h / store.h 已提供的接口，不修改数据层，也不定义 main。
 //       本文件按 C++11 标准编写，只依赖 STL。
 
-#include "models.h"
-
-// 接口约定中 core classes 位于 models.h；如果实际工程把 DataStore 单独放在
-// store.h 里，这里会自动包含，避免两套目录布局下出现编译差异。
-#if defined(__has_include)
-#  if __has_include("store.h")
-#    include "store.h"
-#  endif
-#endif
-
+#include "modules.h"
 #include <algorithm>
 #include <cstddef>
 #include <fstream>
@@ -145,7 +136,17 @@ bool hasAccountId(const std::vector<T>& accounts, const std::string& id) {
     return false;
 }
 
+// 登录和重置密码只输入账号，三种角色之间也不能重号。
+bool accountTaken(const DataStore& db, const std::string& id) {
+    return id == "0" || hasAccountId(db.students(), id)
+        || hasAccountId(db.teachers(), id) || hasAccountId(db.admins(), id);
+}
+
 }  // namespace
+
+string courseNameOf(const DataStore& db, const string& code) {
+    return courseDisplayName(db, code);
+}
 
 // —— 学生端查询 ——
 
@@ -432,7 +433,7 @@ bool addStudent(DataStore& db, const Student& s) {
     if (id.empty()) {
         return false;
     }
-    if (hasAccountId(db.students(), id)) {
+    if (accountTaken(db, id)) {
         return false;
     }
     db.students().push_back(s);
@@ -469,7 +470,7 @@ bool addTeacher(DataStore& db, const Teacher& t) {
     if (id.empty()) {
         return false;
     }
-    if (hasAccountId(db.teachers(), id)) {
+    if (accountTaken(db, id)) {
         return false;
     }
     db.teachers().push_back(t);
@@ -491,7 +492,7 @@ bool removeTeacher(DataStore& db, const std::string& id) {
 // 在三种角色中按学生、教师、管理员顺序查找账号并重置密码。
 // 按接口约定假定不同角色的账号 ID 不会重复。
 bool resetPassword(DataStore& db, const std::string& id, const std::string& newPwd) {
-    if (id.empty() || newPwd.empty()) {
+    if (id.empty() || newPwd.empty() || newPwd.find_first_of("|\r\n") != string::npos) {
         return false;
     }
 
@@ -548,14 +549,15 @@ bool changePassword(DataStore& db, User& user, const std::string& oldPwd,
     if (!user.checkPassword(oldPwd)) {
         return false;
     }
-    if (newPwd.empty()) {
+    if (newPwd.empty() || newPwd.find_first_of("|\r\n") != string::npos) {
         return false;
     }
 
     User* storedUser = findStoredUser(db, user);
 
     // 登录对象可能只是登录时拷贝的一份 User 子类；真正要持久化的账号在 db 中。
-    if (storedUser != 0 && storedUser != &user) {
+    if (!storedUser || !storedUser->checkPassword(oldPwd)) return false;
+    if (storedUser != &user) {
         storedUser->setPassword(newPwd);
     }
     user.setPassword(newPwd);
