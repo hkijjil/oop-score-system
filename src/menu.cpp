@@ -67,6 +67,21 @@ static void showMyRank(const DataStore& db, const Student& stu) {
     cout << "你在 " << stu.getClassName() << " 班的总分排名：第 " << rank << " 名" << endl;
 }
 
+static void savePassword(DataStore& db, User& user, const string& password) {
+    if (password.find('|') != string::npos) {
+        cout << "密码不能包含数据分隔符 |。" << endl;
+        return;
+    }
+    string original = user.getPassword();
+    user.setPassword(password);
+    if (db.save("data")) {
+        cout << "密码已修改并保存。" << endl;
+    } else {
+        user.setPassword(original);
+        cout << "保存失败，密码未修改。" << endl;
+    }
+}
+
 static void changePassword(DataStore& db, Student& stu) {
     string p1, p2;
     cout << "新密码：";
@@ -77,11 +92,7 @@ static void changePassword(DataStore& db, Student& stu) {
         cout << "两次输入不一致或为空，未修改。" << endl;
         return;
     }
-    stu.setPassword(p1);
-    if (db.save("data"))
-        cout << "密码已修改并保存。" << endl;
-    else
-        cout << "保存失败，请检查 data 目录。" << endl;
+    savePassword(db, stu, p1);
 }
 
 void studentMenu(DataStore& db, Student& stu) {
@@ -145,11 +156,7 @@ static void changeMyPassword(DataStore& db, User& u) {
         cout << "两次不一致或为空，未修改。" << endl;
         return;
     }
-    u.setPassword(newP);
-    if (db.save("data"))
-        cout << "密码已修改。" << endl;
-    else
-        cout << "保存失败。" << endl;
+    savePassword(db, u, newP);
 }
 
 // 列表只显示本班学生，手动输入的学号也要核对。

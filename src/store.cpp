@@ -4,6 +4,7 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <windows.h>
 
 using namespace std;
 
@@ -104,45 +105,66 @@ bool DataStore::load(const string& dir) {
     return ok;
 }
 
+// 只替换有变化的文件。先写临时文件，避免写到一半失败时丢失原数据。
+static bool saveText(const string& path, const string& content) {
+    ifstream in(path);
+    if (in) {
+        ostringstream current;
+        current << in.rdbuf();
+        if (current.str() == content) return true;
+        in.close();
+    }
+
+    string temp = path + ".tmp";
+    ofstream out(temp);
+    if (!out) return false;
+    out << content;
+    out.close();
+    if (!out.fail() && MoveFileExA(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+        return true;
+    DeleteFileA(temp.c_str());
+    return false;
+}
+
 bool DataStore::save(const string& dir) const {
     // students
     {
-        ofstream out((dir + "/students.txt").c_str());
-        if (!out.is_open()) return false;
+        ostringstream out;
         for (const auto& s : students_)
             out << s.getId() << '|' << s.getName() << '|' << s.getPassword() << '|'
                 << s.getGender() << '|' << s.getGrade() << '|'
                 << s.getClassName() << '|' << s.getPhone() << '\n';
+        if (!saveText(dir + "/students.txt", out.str())) return false;
     }
     // teachers
     {
-        ofstream out((dir + "/teachers.txt").c_str());
-        if (!out.is_open()) return false;
+        ostringstream out;
         for (const auto& t : teachers_)
             out << t.getId() << '|' << t.getName() << '|' << t.getPassword() << '|'
                 << t.getClassName() << '\n';
+        if (!saveText(dir + "/teachers.txt", out.str())) return false;
     }
     // admins
     {
-        ofstream out((dir + "/admins.txt").c_str());
-        if (!out.is_open()) return false;
+        ostringstream out;
         for (const auto& a : admins_)
             out << a.getId() << '|' << a.getName() << '|' << a.getPassword() << '\n';
+        if (!saveText(dir + "/admins.txt", out.str())) return false;
     }
     // courses
     {
-        ofstream out((dir + "/courses.txt").c_str());
-        if (!out.is_open()) return false;
+        ostringstream out;
         for (const auto& c : courses_)
             out << c.getCode() << '|' << c.getName() << '\n';
+        if (!saveText(dir + "/courses.txt", out.str())) return false;
     }
     // scores
     {
-        ofstream out((dir + "/scores.txt").c_str());
-        if (!out.is_open()) return false;
+        ostringstream out;
         for (const auto& sc : scores_)
             out << sc.getStudentId() << '|' << sc.getCourseCode() << '|'
                 << sc.getValue() << '\n';
+        if (!saveText(dir + "/scores.txt", out.str())) return false;
     }
     return true;
 }

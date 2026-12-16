@@ -36,8 +36,10 @@ vector<Student> searchStudents(const DataStore& db, const string& className,
 // 修改学生信息
 bool editStudentInfo(DataStore& db, const string& id, const string& field,
                      const string& value) {
+    if (value.empty() || value.find_first_of("|\r\n") != string::npos) return false;
     for (auto& s : db.students()) {
         if (s.getId() != id) continue;
+        Student original = s;
 
         if (field == "phone")
             s.setPhone(value);
@@ -50,8 +52,9 @@ bool editStudentInfo(DataStore& db, const string& id, const string& field,
         else
             return false;
 
-        db.save("data");
-        return true;
+        if (db.save("data")) return true;
+        s = original;
+        return false;
     }
     return false;
 }
@@ -71,15 +74,18 @@ bool setScore(DataStore& db, const string& studentId, const string& courseCode,
 
     for (auto& sc : db.scores()) {
         if (sc.getStudentId() == studentId && sc.getCourseCode() == courseCode) {
+            double original = sc.getValue();
             sc.setValue(value);
-            db.save("data");
-            return true;
+            if (db.save("data")) return true;
+            sc.setValue(original);
+            return false;
         }
     }
 
     db.scores().push_back(Score(studentId, courseCode, value));
-    db.save("data");
-    return true;
+    if (db.save("data")) return true;
+    db.scores().pop_back();
+    return false;
 }
 
 // 班级总分排名（降序）
@@ -177,5 +183,6 @@ bool exportClassReport(const DataStore& db, const string& className,
             << st.passRate << '%' << endl;
     }
 
-    return true;
+    out.close();
+    return !out.fail();
 }
