@@ -5,6 +5,7 @@
 #include <fstream>
 #include <utility>
 #include <algorithm>
+#include <set>
 #include <iomanip>
 #include <sstream>
 #include <direct.h>   // _mkdir
@@ -548,14 +549,74 @@ static void manageAccounts(DataStore& db, const Admin& user) {
     }
 }
 
+bool saveText(const string& path, const string& content);
+
+// 旧版没有班级文件，先从师生记录补出已有班级。
+static void classes(DataStore& db,const Admin& user) {
+    set<string> names;
+    ifstream in("data/classes.txt");
+    string name,to;
+    while (in >> name) names.insert(name);
+    in.close();
+    for (const auto& s:db.students()) names.insert(s.getClassName());
+    for (const auto& t:db.teachers()) names.insert(t.getClassName());
+    for (const auto& cls:names)
+        cout << cls << "  学生 " << searchStudents(db,cls,"").size() << " 人\n";
+    cout << "1. 新增班级  2. 修改班级名称  3. 删除空班  0. 返回：";
+    int n=readChoice();
+    if (n<1 || n>3 || !readField("班级",name) || !validCode(name)) return;
+    DataStore next=db;
+    if (n==1) {
+        if (!names.insert(name).second) { cout << "班级已存在。\n"; return; }
+    } else {
+        if (!names.erase(name)) { cout << "班级不存在。\n"; return; }
+        if (n==2) {
+            if (!readField("新班级",to) || !validCode(to) || !names.insert(to).second) {
+                cout << "新名称无效或重复。\n"; return;
+            }
+            for (auto& s:next.students()) if (s.getClassName()==name) s.setClassName(to);
+            for (auto& t:next.teachers()) if (t.getClassName()==name)
+                t=Teacher(t.getId(),t.getName(),t.getPassword(),to);
+        } else {
+            for (const auto& t:db.teachers()) if (t.getClassName()==name) {
+                cout << "请先调整该班教师。\n"; return;
+            }
+            if (!searchStudents(db,name,"").empty()) { cout << "班内仍有学生。\n"; return; }
+            if (!confirmDelete("空班 "+name)) return;
+        }
+    }
+    ostringstream out;
+    for (const auto& cls:names) out << cls << '\n';
+    if (!next.save("data") || !saveText("data/classes.txt",out.str())) {
+        cout << (db.save("data")?"保存失败，已撤销。":"请核对数据文件。") << endl;
+        return;
+    }
+    db=std::move(next);
+    record(user,"班级管理",string(n==1?"新增 ":n==2?"改名 ":"删除 ")+name+" "+to);
+    cout << "班级已保存。\n";
+}
+
 static void manageData(DataStore& db, const Admin& user) {
     while (cin) {
         cout << "\n---- 数据管理 ----" << endl;
         showCourses(db);
         cout << "1. 查看全部成绩  2. 修改学生资料  3. 新增课程\n"
-             << "4. 删除课程  5. 录入或修改成绩  6. 删除成绩  0. 返回\n请选择：";
+             << "4. 删除课程  5. 录入或修改成绩  6. 删除成绩\n7. 班级管理  8. 修改课程名  0. 返回\n请选择：";
         int n = readChoice();
         if (n == 0) return;
+        if (n==7) { classes(db,user); continue; }
+        if (n==8) {
+            string key,title;
+            if (!readField("课程号",key) || !readField("新课程名",title)) continue;
+            DataStore next=db;
+            bool found=false;
+            for (auto& c:next.courses()) if (c.getCode()==key) {
+                c=Course(key,title);
+                found=true;
+            }
+            commitChanges(db,next,user,found,"修改课程名",key);
+            continue;
+        }
         string id, code, field, value;
         if (n == 1) {
             cout << "学号\t\t课程号\t课程名\t成绩" << endl;

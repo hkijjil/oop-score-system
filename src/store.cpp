@@ -106,7 +106,7 @@ bool DataStore::load(const string& dir) {
 }
 
 // 只替换有变化的文件。先写临时文件，避免写到一半失败时丢失原数据。
-static bool saveText(const string& path, const string& content) {
+bool saveText(const string& path, const string& content) {
     ifstream in(path);
     if (in) {
         ostringstream current;
