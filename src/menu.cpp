@@ -69,11 +69,12 @@ static void showMyRank(const DataStore& db, const Student& stu) {
     cout << "班级平均分排名：第 " << getClassRankByAverage(db, stu.getId()) << " 名" << endl;
 }
 
+bool matches(const User&,const string&);
 static void changeMyPassword(DataStore& db, User& u) {
     string oldP, newP, again;
     cout << "旧密码：";
     cin >> oldP;
-    if (!u.checkPassword(oldP)) {
+    if (!matches(u,oldP)) {
         cout << "旧密码不对。" << endl;
         return;
     }

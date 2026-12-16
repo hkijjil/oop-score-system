@@ -5,6 +5,8 @@
 //       本文件按 C++11 标准编写，只依赖 STL。
 
 #include "modules.h"
+string protectPassword(const string&);
+bool matches(const User&, const string&);
 #include <algorithm>
 #include <cstddef>
 #include <fstream>
@@ -436,7 +438,10 @@ bool addStudent(DataStore& db, const Student& s) {
     if (accountTaken(db, id)) {
         return false;
     }
+    string encoded=protectPassword(s.getPassword());
+    if (encoded.empty()) return false;
     db.students().push_back(s);
+    db.students().back().setPassword(encoded);
     return true;
 }
 
@@ -473,7 +478,10 @@ bool addTeacher(DataStore& db, const Teacher& t) {
     if (accountTaken(db, id)) {
         return false;
     }
+    string encoded=protectPassword(t.getPassword());
+    if (encoded.empty()) return false;
     db.teachers().push_back(t);
+    db.teachers().back().setPassword(encoded);
     return true;
 }
 
@@ -496,10 +504,12 @@ bool resetPassword(DataStore& db, const std::string& id, const std::string& newP
         return false;
     }
 
+    string encoded=protectPassword(newPwd);
+    if (encoded.empty()) return false;
     std::vector<Student>& students = db.students();
     for (std::vector<Student>::iterator it = students.begin(); it != students.end(); ++it) {
         if (it->getId() == id) {
-            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + newPwd);
+            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + encoded);
             return true;
         }
     }
@@ -507,7 +517,7 @@ bool resetPassword(DataStore& db, const std::string& id, const std::string& newP
     std::vector<Teacher>& teachers = db.teachers();
     for (std::vector<Teacher>::iterator it = teachers.begin(); it != teachers.end(); ++it) {
         if (it->getId() == id) {
-            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + newPwd);
+            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + encoded);
             return true;
         }
     }
@@ -515,7 +525,7 @@ bool resetPassword(DataStore& db, const std::string& id, const std::string& newP
     std::vector<Admin>& admins = db.admins();
     for (std::vector<Admin>::iterator it = admins.begin(); it != admins.end(); ++it) {
         if (it->getId() == id) {
-            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + newPwd);
+            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + encoded);
             return true;
         }
     }
@@ -546,7 +556,7 @@ bool checkPermission(Role role, const std::string& action) {
 // 若保存失败，则回滚内存密码，避免出现“内存已改、磁盘未改”的不一致。
 bool changePassword(DataStore& db, User& user, const std::string& oldPwd,
                     const std::string& newPwd) {
-    if (!user.checkPassword(oldPwd)) {
+    if (!matches(user,oldPwd)) {
         return false;
     }
     if (newPwd.empty() || newPwd.find("!off!") == 0 || newPwd.find_first_of("|\r\n") != string::npos) {
@@ -556,17 +566,20 @@ bool changePassword(DataStore& db, User& user, const std::string& oldPwd,
     User* storedUser = findStoredUser(db, user);
 
     // 登录对象可能只是登录时拷贝的一份 User 子类；真正要持久化的账号在 db 中。
-    if (!storedUser || !storedUser->checkPassword(oldPwd)) return false;
+    if (!storedUser || !matches(*storedUser,oldPwd)) return false;
+    string encoded=protectPassword(newPwd);
+    if (encoded.empty()) return false;
+    string original=storedUser->getPassword();
     if (storedUser != &user) {
-        storedUser->setPassword(newPwd);
+        storedUser->setPassword(encoded);
     }
-    user.setPassword(newPwd);
+    user.setPassword(encoded);
 
     if (!db.save("data")) {
         if (storedUser != 0) {
-            storedUser->setPassword(oldPwd);
+            storedUser->setPassword(original);
         }
-        user.setPassword(oldPwd);
+        user.setPassword(original);
         return false;
     }
     return true;
