@@ -148,13 +148,14 @@ void studentMenu(DataStore& db, Student& stu) {
 
         int choice = readChoice();
 
+        if (choice==1 || choice==3) record(stu,choice==1?"查询个人信息":"查询排名",stu.getId());
         switch (choice) {
         case 1: cout << formatStudentProfile(db, stu.getId()); break;
-        case 2: showMyScores(db, stu); break;
+        case 2: record(stu,"查询成绩",stu.getId()); showMyScores(db, stu); break;
         case 3: showMyRank(db, stu); break;
         case 4: changeMyPassword(db, stu); break;
         case 5: exportPersonal(db, stu, stu.getId()); break;
-        case 6: myLogins(stu); break;
+        case 6: record(stu,"查询登录记录",stu.getId()); myLogins(stu); break;
         case 0: return;
         default: cout << "无效选项。" << endl;
         }
@@ -202,6 +203,7 @@ static void teacherStudentManage(DataStore& db, const Teacher& tea) {
         int c = readChoice();
         if (c == 0) return;
 
+        if (c==1 || c==2) record(tea,"查询学生信息",tea.getClassName());
         if (c == 1) {
             showStudentList(searchStudents(db, tea.getClassName(), ""));
         } else if (c == 2) {
@@ -398,6 +400,7 @@ void teacherMenu(DataStore& db, Teacher& tea) {
 
         int choice = readChoice();
 
+        if (choice==3 || choice==4) record(tea,choice==3?"查询排名":"查询统计",tea.getClassName());
         switch (choice) {
         case 1: teacherStudentManage(db, tea); break;
         case 2: teacherScoreEntry(db, tea); break;
@@ -505,6 +508,7 @@ static void manageAccounts(DataStore& db, const Admin& user) {
         int n = readChoice();
         if (n == 0) return;
         if (n == 1) {
+            record(user,"查看账号","全部");
             showStudentList(db.students());
             for (const auto& x:db.students())
                 if (x.getPassword().find("!off!")==0) cout << "已禁用 " << x.getId() << endl;
@@ -619,6 +623,7 @@ static void manageData(DataStore& db, const Admin& user) {
         }
         string id, code, field, value;
         if (n == 1) {
+            record(user,"查询成绩","全部");
             cout << "学号\t\t课程号\t课程名\t成绩" << endl;
             for (const auto& sc : db.scores())
                 cout << sc.getStudentId() << '\t' << sc.getCourseCode() << '\t'
@@ -689,6 +694,83 @@ static void showAnalysis(const DataStore& db, bool chart) {
     }
 }
 
+static void logsMenu(const Admin& user) {
+    cout << "1. 全部  2. 关键词检索  3. 导出  4. 清空  0. 返回：";
+    int n=readChoice();
+    if (n<1 || n>4) return;
+    string key,line;
+    if (n==2 && !readField("关键词",key)) return;
+    if (n==4) {
+        if (!confirmDelete("全部操作日志")) return;
+        if (saveText("data/logs.txt","")) record(user,"清空日志","完成");
+        else cout << "清空失败。\n";
+        return;
+    }
+    ifstream in("data/logs.txt");
+    if (!in) { cout << "日志打开失败。\n"; return; }
+    ostringstream out;
+    while (getline(in,line)) if (line.find(key)!=string::npos) out << line << '\n';
+    if (n==3) {
+        _mkdir("exports");
+        if (saveText("exports/logs.txt",out.str())) {
+            cout << "已导出 exports/logs.txt\n";
+            record(user,"导出日志","完成");
+        } else cout << "导出失败。\n";
+    } else {
+        cout << (out.str().empty()?"没有匹配记录。\n":out.str());
+        record(user,"查询日志",n==1?"全部":"检索");
+    }
+}
+
+// 备份不包含日志，恢复后仍能追溯这次操作。
+static string classText(const string& dir) {
+    ifstream in(dir+"/classes.txt");
+    ostringstream out;
+    out << in.rdbuf();
+    return out.str();
+}
+
+static bool backupMenu(DataStore& db,const Admin& user) {
+    cout << "1. 新建备份  2. 恢复备份  0. 返回：";
+    int n=readChoice();
+    if (n!=1 && n!=2) return false;
+    string key;
+    if (!readField("备份名（字母或数字）",key) ||
+        key.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")!=string::npos)
+        return false;
+    string dir="backups/"+key;
+    if (n==1) {
+        _mkdir("backups");
+        if (_mkdir(dir.c_str())!=0 || !db.save(dir) ||
+            !saveText(dir+"/classes.txt",classText("data")) ||
+            !saveText(dir+"/complete.txt","OK\n")) {
+            cout << "备份失败，请检查重名或目录权限。\n";
+        } else {
+            record(user,"备份",key);
+            cout << "已备份到 " << dir << endl;
+        }
+        return false;
+    }
+    DataStore next;
+    ifstream marker(dir+"/complete.txt");
+    string ok;
+    if (!(marker>>ok) || ok!="OK" || !ifstream(dir+"/classes.txt") ||
+        !next.load(dir) || next.admins().empty()) {
+        cout << "备份不完整，已取消。\n";
+        return false;
+    }
+    cout << "恢复将覆盖当前数据并退出登录，输入 1 确认：";
+    if (readChoice()!=1) return false;
+    if (!next.save("data") || !saveText("data/classes.txt",classText(dir))) {
+        cout << (db.save("data")?"恢复失败，已撤销。":"恢复失败，请核对文件。") << endl;
+        return false;
+    }
+    db=std::move(next);
+    record(user,"恢复备份",key);
+    cout << "恢复成功，请重新登录。\n";
+    return true;
+}
+
 void adminMenu(DataStore& db, Admin& adm) {
     if (!checkPermission(adm.getRole(), "manage")) return;
     // 保存副本时会替换账号列表，用独立的登录信息记日志。
@@ -697,7 +779,7 @@ void adminMenu(DataStore& db, Admin& adm) {
         cout << "\n---- 管理员端 ----\n"
              << "1. 账号管理与密码重置\n2. 学生、课程与成绩管理\n"
              << "3. 批量导入成绩\n4. 导出成绩单\n5. 班级分数分布图\n"
-             << "6. 不及格预警\n7. 查看操作日志\n0. 退出登录\n请选择：";
+             << "6. 不及格预警\n7. 操作日志\n8. 数据备份与恢复\n0. 退出登录\n请选择：";
         int n = readChoice();
         if (n == 0) return;
         if (n == 1) manageAccounts(db, user);
@@ -713,12 +795,13 @@ void adminMenu(DataStore& db, Admin& adm) {
                 commitChanges(db, next, user, true, "导入成绩", "批量导入");
             else cout << "未导入成绩，请检查文件和有效记录。" << endl;
         } else if (n == 4) adminReport(db, user);
-        else if (n == 5 || n == 6) showAnalysis(db, n == 5);
-        else if (n == 7) {
-            ifstream logs("data/logs.txt");
-            if (!logs) cout << "暂无日志或文件无法打开。" << endl;
-            string line;
-            while (getline(logs, line)) cout << line << endl;
+        else if (n == 5 || n == 6) {
+            record(user,n==5?"查询并导出分布图":"查询预警","班级");
+            showAnalysis(db,n==5);
+        }
+        else if (n == 7) logsMenu(user);
+        else if (n == 8) {
+            if (backupMenu(db,user)) return;
         } else cout << "无效选项。" << endl;
     }
 }

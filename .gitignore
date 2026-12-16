@@ -18,3 +18,5 @@ _run_utf8.txt
 .vscode/
 .idea/
 *.swp
+
+backups/

@@ -6,6 +6,7 @@
 #include <ctime>
 #include <iomanip>
 #include <iostream>
+#include <direct.h>
 
 bool addCourse(DataStore &db, const Course &c) {
     auto &cs = db.courses();
@@ -169,6 +170,33 @@ void showClassChart(const DataStore &db, const string &className, const string &
          << " 平均分:" << avgv << endl;
     summary << "及格率:" << passRate << "% 不及格人数:" << failCnt << endl;
     cout << summary.str();
+    // 用圆周长度为 100 的圆环表示百分比，SVG 文本仅使用 ASCII。
+    _mkdir("exports");
+    string path="exports/distribution.svg";
+    ofstream svg(path);
+    svg << "<svg xmlns='http://www.w3.org/2000/svg' width='720' height='340'>"
+        << "<rect width='100%' height='100%' fill='white'/>"
+        << "<g font-family='Arial' font-size='18' fill='#172d45'>"
+        << "<text x='24' y='32'>Score distribution (n=" << validScores.size() << ")</text>";
+    const char* colors[]={"#ce4e43","#dd9537","#538eaf","#2963a0","#19846d"};
+    const char* labels[]={"0-59","60-69","70-79","80-89","90-100"};
+    double offset=0;
+    for (int i=0;i<5;++i) {
+        double pct=100.0*seg[i]/validScores.size();
+        if (seg[i]) svg << "<circle cx='150' cy='172' r='55' fill='none' pathLength='100' "
+            << "stroke-width='110' transform='rotate(-90 150 172)' stroke='" << colors[i]
+            << "' stroke-dasharray='" << pct << " 100' stroke-dashoffset='-" << offset << "'/>";
+        offset+=pct;
+        int y=65+i*44;
+        svg << "<text x='300' y='" << y+17 << "'>" << labels[i] << "</text>"
+            << "<rect x='380' y='" << y << "' width='" << 2*pct << "' height='20' fill='" << colors[i] << "'/>"
+            << "<text x='590' y='" << y+17 << "'>" << seg[i] << " (" << setprecision(3) << pct << "%)</text>";
+    }
+    svg << "<text x='22' y='320'>Min " << minv << "   Max " << maxv << "   Avg " << avgv
+        << "   Pass " << passRate << "%   Failed " << failCnt << "</text></g></svg>";
+    svg.close();
+    if (svg) cout << "饼图与柱状图已保存到 " << path << endl;
+    else cout << "图表保存失败。" << endl;
 }
 
 vector<string> getFailingStudents(const DataStore &db, const string &className) {

@@ -49,7 +49,7 @@ bool DataStore::load(const string& dir) {
         while (getline(in, line)) {
             if (line.empty()) continue;
             vector<string> p = splitLine(line);
-            if (p.size() < 7) { cout << "[跳过] 学生行格式不对: " << line << endl; continue; }
+            if (p.size() != 7) { cout << "数据字段数量错误。" << endl; return false; }
             students_.push_back(Student(p[0], p[1], p[2], p[3], p[4], p[5], p[6]));
         }
     }
@@ -61,7 +61,7 @@ bool DataStore::load(const string& dir) {
         while (getline(in, line)) {
             if (line.empty()) continue;
             vector<string> p = splitLine(line);
-            if (p.size() < 4) { cout << "[跳过] 教师行格式不对: " << line << endl; continue; }
+            if (p.size() != 4) { cout << "数据字段数量错误。" << endl; return false; }
             teachers_.push_back(Teacher(p[0], p[1], p[2], p[3]));
         }
     }
@@ -73,7 +73,7 @@ bool DataStore::load(const string& dir) {
         while (getline(in, line)) {
             if (line.empty()) continue;
             vector<string> p = splitLine(line);
-            if (p.size() < 3) { cout << "[跳过] 管理员行格式不对: " << line << endl; continue; }
+            if (p.size() != 3) { cout << "数据字段数量错误。" << endl; return false; }
             admins_.push_back(Admin(p[0], p[1], p[2]));
         }
     }
@@ -85,7 +85,7 @@ bool DataStore::load(const string& dir) {
         while (getline(in, line)) {
             if (line.empty()) continue;
             vector<string> p = splitLine(line);
-            if (p.size() < 2) { cout << "[跳过] 课程行格式不对: " << line << endl; continue; }
+            if (p.size() != 2) { cout << "数据字段数量错误。" << endl; return false; }
             courses_.push_back(Course(p[0], p[1]));
         }
     }
@@ -97,8 +97,14 @@ bool DataStore::load(const string& dir) {
         while (getline(in, line)) {
             if (line.empty()) continue;
             vector<string> p = splitLine(line);
-            if (p.size() < 3) { cout << "[跳过] 成绩行格式不对: " << line << endl; continue; }
-            scores_.push_back(Score(p[0], p[1], atof(p[2].c_str())));
+            if (p.size() != 3) { cout << "数据字段数量错误。" << endl; return false; }
+            istringstream input(p[2]);
+            double value;
+            if (!(input >> value) || !(input >> ws).eof() || !(value>=0 && value<=100)) {
+                cout << "成绩格式错误，请检查 scores.txt。" << endl;
+                return false;
+            }
+            scores_.emplace_back(p[0],p[1],value);
         }
     }
 
