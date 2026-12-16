@@ -59,7 +59,7 @@ bool editStudentInfo(DataStore& db, const string& id, const string& field,
 // 录入 / 修改成绩
 bool setScore(DataStore& db, const string& studentId, const string& courseCode,
               double value) {
-    if (value < 0 || value > 100) return false;
+    if (!(value >= 0 && value <= 100)) return false;
 
     // 学号、课程号必须存在
     bool hasStudent = false, hasCourse = false;

@@ -8,6 +8,24 @@
 
 using namespace std;
 
+// 整个输入都必须是数字，避免把 89abc 当成 89。
+template <typename T>
+static bool readNumber(T& value) {
+    string token;
+    if (!(cin >> token)) return false;
+    istringstream input(token);
+    return (input >> value) && input.eof();
+}
+
+static int readChoice() {
+    int choice;
+    while (cin) {
+        if (readNumber(choice)) return choice;
+        if (cin) cout << "请输入菜单编号：";
+    }
+    return 0;  // 输入结束时退出菜单
+}
+
 // 保留一位小数，不影响 cout 的全局格式
 static string fmt1(double v) {
     ostringstream oss;
@@ -76,8 +94,7 @@ void studentMenu(DataStore& db, Student& stu) {
         cout << "0. 退出登录" << endl;
         cout << "请选择：";
 
-        int choice;
-        if (!(cin >> choice)) { cin.clear(); cin.ignore(1024, '\n'); continue; }
+        int choice = readChoice();
 
         switch (choice) {
         case 1: showStudentInfo(stu); break;
@@ -135,6 +152,13 @@ static void changeMyPassword(DataStore& db, User& u) {
         cout << "保存失败。" << endl;
 }
 
+// 列表只显示本班学生，手动输入的学号也要核对。
+static bool inMyClass(const DataStore& db, const Teacher& tea, const string& id) {
+    for (const auto& s : db.students())
+        if (s.getId() == id) return s.getClassName() == tea.getClassName();
+    return false;
+}
+
 static void teacherStudentManage(DataStore& db, const Teacher& tea) {
     while (true) {
         cout << "\n---- 学生信息管理 ----" << endl;
@@ -144,8 +168,7 @@ static void teacherStudentManage(DataStore& db, const Teacher& tea) {
         cout << "0. 返回" << endl;
         cout << "请选择：";
 
-        int c;
-        if (!(cin >> c)) { cin.clear(); cin.ignore(1024, '\n'); continue; }
+        int c = readChoice();
         if (c == 0) return;
 
         if (c == 1) {
@@ -158,15 +181,19 @@ static void teacherStudentManage(DataStore& db, const Teacher& tea) {
         } else if (c == 3) {
             string id, field, value;
             cout << "学号：";
-            cin >> id;
+            if (!(cin >> id)) return;
+            if (!inMyClass(db, tea, id)) {
+                cout << "本班没有该学号。" << endl;
+                continue;
+            }
             cout << "字段（phone / className / grade / gender）：";
             cin >> field;
             cout << "新值：";
-            cin >> value;
+            if (!(cin >> value)) return;
             if (editStudentInfo(db, id, field, value))
                 cout << "修改成功。" << endl;
             else
-                cout << "修改失败（学号不存在或字段不支持）。" << endl;
+                cout << "修改失败，请检查字段、输入值或数据文件。" << endl;
         }
     }
 }
@@ -178,17 +205,23 @@ static void teacherScoreEntry(DataStore& db, const Teacher& tea) {
     string sid, cid;
     double score;
     cout << "\n学号（0 返回）：";
-    cin >> sid;
-    if (sid == "0") return;
+    if (!(cin >> sid) || sid == "0") return;
+    if (!inMyClass(db, tea, sid)) {
+        cout << "本班没有该学号。" << endl;
+        return;
+    }
     cout << "课程号：";
     cin >> cid;
     cout << "分数（0-100）：";
-    cin >> score;
+    if (!readNumber(score) || !(score >= 0 && score <= 100)) {
+        cout << "请输入 0 到 100 之间的数字，成绩未修改。" << endl;
+        return;
+    }
 
     if (setScore(db, sid, cid, score))
         cout << "成绩已保存。" << endl;
     else
-        cout << "录入失败：分数超出 0-100，或学号 / 课程号不存在。" << endl;
+        cout << "录入失败，请检查课程号或数据文件。" << endl;
 }
 
 static void teacherRank(DataStore& db, const Teacher& tea) {
@@ -203,8 +236,7 @@ static void teacherRank(DataStore& db, const Teacher& tea) {
         cout << r.rank << '\t' << r.studentId << '\t' << r.name << '\t' << r.total << endl;
 
     cout << "\n1. 按升序再看一遍   0. 返回：";
-    int c;
-    if (!(cin >> c)) { cin.clear(); cin.ignore(1024, '\n'); return; }
+    int c = readChoice();
     if (c == 1) {
         cout << "\n名次\t学号\t\t姓名\t总分" << endl;
         for (auto it = list.rbegin(); it != list.rend(); ++it)
@@ -253,8 +285,7 @@ void teacherMenu(DataStore& db, Teacher& tea) {
         cout << "0. 退出登录" << endl;
         cout << "请选择：";
 
-        int choice;
-        if (!(cin >> choice)) { cin.clear(); cin.ignore(1024, '\n'); continue; }
+        int choice = readChoice();
 
         switch (choice) {
         case 1: teacherStudentManage(db, tea); break;
@@ -278,8 +309,7 @@ void adminMenu(DataStore& db, Admin& adm) {
         cout << "0. 退出登录" << endl;
         cout << "请选择：";
 
-        int choice;
-        if (!(cin >> choice)) { cin.clear(); cin.ignore(1024, '\n'); continue; }
+        int choice = readChoice();
         if (choice == 0) return;
         cout << "该功能还没接上，先退出吧。" << endl;
     }

@@ -24,7 +24,7 @@ int main() {
         if (id == "0") break;
 
         cout << "密码：";
-        cin >> pwd;
+        if (!(cin >> pwd)) break;
 
         User* u = login(db, id, pwd);
         if (!u) {
