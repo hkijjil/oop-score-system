@@ -492,14 +492,14 @@ bool removeTeacher(DataStore& db, const std::string& id) {
 // 在三种角色中按学生、教师、管理员顺序查找账号并重置密码。
 // 按接口约定假定不同角色的账号 ID 不会重复。
 bool resetPassword(DataStore& db, const std::string& id, const std::string& newPwd) {
-    if (id.empty() || newPwd.empty() || newPwd.find_first_of("|\r\n") != string::npos) {
+    if (id.empty() || newPwd.empty() || newPwd.find("!off!") == 0 || newPwd.find_first_of("|\r\n") != string::npos) {
         return false;
     }
 
     std::vector<Student>& students = db.students();
     for (std::vector<Student>::iterator it = students.begin(); it != students.end(); ++it) {
         if (it->getId() == id) {
-            it->setPassword(newPwd);
+            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + newPwd);
             return true;
         }
     }
@@ -507,7 +507,7 @@ bool resetPassword(DataStore& db, const std::string& id, const std::string& newP
     std::vector<Teacher>& teachers = db.teachers();
     for (std::vector<Teacher>::iterator it = teachers.begin(); it != teachers.end(); ++it) {
         if (it->getId() == id) {
-            it->setPassword(newPwd);
+            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + newPwd);
             return true;
         }
     }
@@ -515,7 +515,7 @@ bool resetPassword(DataStore& db, const std::string& id, const std::string& newP
     std::vector<Admin>& admins = db.admins();
     for (std::vector<Admin>::iterator it = admins.begin(); it != admins.end(); ++it) {
         if (it->getId() == id) {
-            it->setPassword(newPwd);
+            it->setPassword((it->getPassword().find("!off!") == 0 ? "!off!" : "") + newPwd);
             return true;
         }
     }
@@ -549,7 +549,7 @@ bool changePassword(DataStore& db, User& user, const std::string& oldPwd,
     if (!user.checkPassword(oldPwd)) {
         return false;
     }
-    if (newPwd.empty() || newPwd.find_first_of("|\r\n") != string::npos) {
+    if (newPwd.empty() || newPwd.find("!off!") == 0 || newPwd.find_first_of("|\r\n") != string::npos) {
         return false;
     }
 

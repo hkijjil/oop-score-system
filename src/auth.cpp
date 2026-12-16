@@ -3,10 +3,10 @@
 
 User* login(DataStore& db, const string& id, const string& pwd) {
     for (auto& s : db.students())
-        if (s.getId() == id && s.checkPassword(pwd)) return &s;
+        if (s.getId() == id && s.getPassword().find("!off!") != 0 && s.checkPassword(pwd)) return &s;
 
     for (auto& t : db.teachers())
-        if (t.getId() == id && t.checkPassword(pwd)) return &t;
+        if (t.getId() == id && t.getPassword().find("!off!") != 0 && t.checkPassword(pwd)) return &t;
 
     for (auto& a : db.admins())
         if (a.getId() == id && a.checkPassword(pwd)) return &a;

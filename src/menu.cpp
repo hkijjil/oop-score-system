@@ -120,6 +120,20 @@ static void exportPersonal(const DataStore& db, const User& user, const string& 
     }
 }
 
+static void myLogins(const Student& stu) {
+    ifstream in("data/logs.txt");
+    string line;
+    cout << "本人登录时间\n";
+    while (getline(in,line)) {
+        istringstream row(line);
+        string time,id,role,action,result;
+        getline(row,time,'|'); getline(row,id,'|'); getline(row,role,'|');
+        getline(row,action,'|'); getline(row,result);
+        if (id==stu.getId() && role==stu.roleName() && action=="登录")
+            cout << time << "  " << result << endl;
+    }
+}
+
 void studentMenu(DataStore& db, Student& stu) {
     while (true) {
         cout << "\n---- 学生端 ----" << endl;
@@ -127,7 +141,7 @@ void studentMenu(DataStore& db, Student& stu) {
         cout << "2. 我的成绩" << endl;
         cout << "3. 班级排名" << endl;
         cout << "4. 修改密码" << endl;
-        cout << "5. 导出个人成绩单（全部 / 单科）" << endl;
+        cout << "5. 导出个人成绩单（全部 / 单科）\n6. 我的登录记录" << endl;
         cout << "0. 退出登录" << endl;
         cout << "请选择：";
 
@@ -139,6 +153,7 @@ void studentMenu(DataStore& db, Student& stu) {
         case 3: showMyRank(db, stu); break;
         case 4: changeMyPassword(db, stu); break;
         case 5: exportPersonal(db, stu, stu.getId()); break;
+        case 6: myLogins(stu); break;
         case 0: return;
         default: cout << "无效选项。" << endl;
         }
@@ -430,20 +445,77 @@ static void commitChanges(DataStore& db, DataStore& next, const Admin& user,
     cout << action << "成功，已保存。" << endl;
 }
 
+// 批量操作先在副本中完成，遇到无效记录整批取消。
+static void batchAccounts(DataStore& db, const Admin& user, int n) {
+    DataStore next = db;
+    string line,detail;
+    if (n==7) {
+        cout << "文件路径（每行按 students.txt 或 teachers.txt 格式）：";
+        if (!getline(cin >> ws,line)) return;
+        ifstream in(line);
+        if (!in) { cout << "无法打开文件。" << endl; return; }
+        while (getline(in,line)) {
+            if (line.empty()) continue;
+            istringstream row(line);
+            vector<string> p;
+            string field;
+            while (getline(row,field,'|')) p.push_back(field);
+            bool ok=false;
+            if ((p.size()==7 || p.size()==4) && line.back()!='|' &&
+                line.find_first_of(" \t")==string::npos && validCode(p[0]) &&
+                validCode(p.size()==7?p[5]:p[3]) && p[2].find("!off!")!=0 &&
+                find(p.begin(),p.end(),"")==p.end()) {
+                if (p.size()==7) ok=addStudent(next,Student(p[0],p[1],p[2],p[3],p[4],p[5],p[6]));
+                else ok=addTeacher(next,Teacher(p[0],p[1],p[2],p[3]));
+            }
+            if (!ok) { cout << "账号重复或格式错误，整批取消。" << endl; return; }
+            detail+=p[0]+" ";
+        }
+        if (in.bad()) return;
+    } else {
+        cout << "输入账号，多个用空格隔开，回车结束：";
+        if (!getline(cin >> ws,line)) return;
+        istringstream ids(line);
+        string id;
+        while (ids >> id) {
+            User* target=nullptr;
+            for (auto& x:next.students()) if (x.getId()==id) target=&x;
+            for (auto& x:next.teachers()) if (x.getId()==id) target=&x;
+            if (!target) { cout << "未找到学生或教师，整批取消。" << endl; return; }
+            if (n==8) {
+                if (!removeStudent(next,id)) removeTeacher(next,id);
+            } else {
+                string pwd=target->getPassword();
+                if (pwd.find("!off!")==0) pwd=pwd.substr(5);
+                target->setPassword(n==9?"!off!"+pwd:pwd);
+            }
+            detail+=id+" ";
+        }
+        if (n==8 && !confirmDelete("账号和关联成绩 "+detail)) return;
+    }
+    const string actions[]={"批量添加","批量删除","禁用账号","启用账号"};
+    if (!detail.empty()) commitChanges(db,next,user,true,actions[n-7],detail);
+}
+
 static void manageAccounts(DataStore& db, const Admin& user) {
     while (cin) {
         cout << "\n---- 账号管理 ----\n1. 查看账号  2. 添加学生  3. 删除学生\n"
-             << "4. 添加教师  5. 删除教师  6. 重置密码  0. 返回\n请选择：";
+             << "4. 添加教师  5. 删除教师  6. 重置密码\n7. 批量添加  8. 批量删除  9. 禁用  10. 启用  0. 返回\n请选择：";
         int n = readChoice();
         if (n == 0) return;
         if (n == 1) {
             showStudentList(db.students());
+            for (const auto& x:db.students())
+                if (x.getPassword().find("!off!")==0) cout << "已禁用 " << x.getId() << endl;
+            for (const auto& x:db.teachers())
+                if (x.getPassword().find("!off!")==0) cout << "已禁用 " << x.getId() << endl;
             for (const auto& t : db.teachers())
                 cout << "教师 " << t.getId() << ' ' << t.getName() << ' ' << t.getClassName() << endl;
             for (const auto& a : db.admins())
                 cout << "管理员 " << a.getId() << ' ' << a.getName() << endl;
             continue;
         }
+        if (n>=7 && n<=10) { batchAccounts(db,user,n); continue; }
         if (n < 2 || n > 6) { cout << "无效选项。" << endl; continue; }
 
         string id, name, pwd, cls, gender, grade, phone;
@@ -453,6 +525,7 @@ static void manageAccounts(DataStore& db, const Admin& user) {
             if (!validCode(id) || id == "0") { cout << "账号无效。" << endl; continue; }
             if (!readField("姓名", name) || !readField("初始密码", pwd)
                 || !readField("班级", cls)) continue;
+            if (pwd.find("!off!")==0) { cout << "密码含保留前缀。" << endl; continue; }
             if (!validCode(cls)) { cout << "班级无效。" << endl; continue; }
             if (n == 2) {
                 if (!readField("性别", gender) || !readField("年级", grade)
