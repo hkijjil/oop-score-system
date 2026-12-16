@@ -1,5 +1,5 @@
 // main.cpp —— 程序入口：登录循环
-#include "app.h"
+#include "modules.h"
 
 #include <iostream>
 
@@ -34,12 +34,14 @@ int main() {
 
         cout << "登录成功：" << u->getName() << "（" << u->roleName() << "）" << endl;
 
-        if (u->getRole() == Role::STUDENT)
+        logAction(id, u->roleName(), "登录", "成功");
+        if (u->getRole() == Role::STUDENT && checkPermission(u->getRole(), "query"))
             studentMenu(db, *dynamic_cast<Student*>(u));
-        else if (u->getRole() == Role::TEACHER)
+        else if (u->getRole() == Role::TEACHER && checkPermission(u->getRole(), "score"))
             teacherMenu(db, *dynamic_cast<Teacher*>(u));
-        else
+        else if (checkPermission(u->getRole(), "manage"))
             adminMenu(db, *dynamic_cast<Admin*>(u));
+        logAction(id, u->roleName(), "退出登录", "完成");
     }
 
     cout << "再见！" << endl;

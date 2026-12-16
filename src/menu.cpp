@@ -1,5 +1,5 @@
 // menu.cpp —— 三种角色的菜单
-#include "app.h"
+#include "modules.h"
 
 #include <iostream>
 #include <iomanip>
@@ -35,13 +35,8 @@ static string fmt1(double v) {
 
 // ---------- 学生端 ----------
 
-static void showStudentInfo(const Student& s) {
-    cout << "学号：" << s.getId() << endl;
-    cout << "姓名：" << s.getName() << endl;
-    cout << "性别：" << s.getGender() << endl;
-    cout << "年级：" << s.getGrade() << endl;
-    cout << "班级：" << s.getClassName() << endl;
-    cout << "电话：" << s.getPhone() << endl;
+static void record(const User& user, const string& action, const string& detail) {
+    logAction(user.getId(), user.roleName(), action, detail);
 }
 
 static void showMyScores(const DataStore& db, const Student& stu) {
@@ -52,8 +47,10 @@ static void showMyScores(const DataStore& db, const Student& stu) {
     }
     for (const auto& sc : list) {
         cout << "  " << courseNameOf(db, sc.getCourseCode())
-             << "：" << sc.getValue() << " 分" << endl;
+             << "：" << sc.getValue() << " 分，单科第 "
+             << getClassRankByCourse(db, stu.getId(), sc.getCourseCode()) << " 名" << endl;
     }
+    cout << "  平均绩点 " << getStudentGPA(db, stu.getId()) << endl;
     cout << "  总分 " << getStudentTotal(db, stu.getId())
          << " 分，平均 " << fmt1(getStudentAverage(db, stu.getId())) << " 分" << endl;
 }
@@ -65,34 +62,59 @@ static void showMyRank(const DataStore& db, const Student& stu) {
         return;
     }
     cout << "你在 " << stu.getClassName() << " 班的总分排名：第 " << rank << " 名" << endl;
+    cout << "班级平均分排名：第 " << getClassRankByAverage(db, stu.getId()) << " 名" << endl;
 }
 
-static void savePassword(DataStore& db, User& user, const string& password) {
-    if (password.find('|') != string::npos) {
-        cout << "密码不能包含数据分隔符 |。" << endl;
+static void changeMyPassword(DataStore& db, User& u) {
+    string oldP, newP, again;
+    cout << "旧密码：";
+    cin >> oldP;
+    if (!u.checkPassword(oldP)) {
+        cout << "旧密码不对。" << endl;
         return;
     }
-    string original = user.getPassword();
-    user.setPassword(password);
-    if (db.save("data")) {
+    cout << "新密码：";
+    cin >> newP;
+    cout << "再输一次：";
+    cin >> again;
+    if (newP.empty() || newP != again) {
+        cout << "两次不一致或为空，未修改。" << endl;
+        return;
+    }
+    if (newP.find('|') != string::npos) {
+        cout << "密码不能包含 |。" << endl;
+        return;
+    }
+    if (changePassword(db, u, oldP, newP)) {
         cout << "密码已修改并保存。" << endl;
+        record(u, "修改密码", "成功");
     } else {
-        user.setPassword(original);
         cout << "保存失败，密码未修改。" << endl;
     }
 }
 
-static void changePassword(DataStore& db, Student& stu) {
-    string p1, p2;
-    cout << "新密码：";
-    cin >> p1;
-    cout << "再输一次：";
-    cin >> p2;
-    if (p1.empty() || p1 != p2) {
-        cout << "两次输入不一致或为空，未修改。" << endl;
-        return;
+// 文件名只使用单个编号，防止把目录当作学号或课程号。
+static bool validCode(const string& code) {
+    return !code.empty() && code != "." && code != ".."
+        && code.find_first_of("\\/:*?\"<>|") == string::npos;
+}
+
+static void exportPersonal(const DataStore& db, const User& user, const string& id) {
+    string code;
+    cout << "课程号（0 导出全部）：";
+    if (!(cin >> code) || !validCode(id) || !validCode(code)) return;
+    _mkdir("exports");
+    string path = "exports/student-" + id;
+    if (code != "0") path += "-" + code;
+    path += ".txt";
+    bool ok = code == "0" ? exportStudentReport(db, id, path)
+                          : exportStudentCourseReport(db, id, code, path);
+    if (ok) {
+        cout << "已导出：" << path << endl;
+        record(user, "导出个人成绩单", path);
+    } else {
+        cout << "导出失败，请检查学号、单科成绩或目录。" << endl;
     }
-    savePassword(db, stu, p1);
 }
 
 void studentMenu(DataStore& db, Student& stu) {
@@ -102,16 +124,18 @@ void studentMenu(DataStore& db, Student& stu) {
         cout << "2. 我的成绩" << endl;
         cout << "3. 班级排名" << endl;
         cout << "4. 修改密码" << endl;
+        cout << "5. 导出个人成绩单（全部 / 单科）" << endl;
         cout << "0. 退出登录" << endl;
         cout << "请选择：";
 
         int choice = readChoice();
 
         switch (choice) {
-        case 1: showStudentInfo(stu); break;
+        case 1: cout << formatStudentProfile(db, stu.getId()); break;
         case 2: showMyScores(db, stu); break;
         case 3: showMyRank(db, stu); break;
-        case 4: changePassword(db, stu); break;
+        case 4: changeMyPassword(db, stu); break;
+        case 5: exportPersonal(db, stu, stu.getId()); break;
         case 0: return;
         default: cout << "无效选项。" << endl;
         }
@@ -138,25 +162,6 @@ static void showCourses(const DataStore& db) {
     for (const auto& c : db.courses())
         cout << c.getCode() << "(" << c.getName() << ") ";
     cout << endl;
-}
-
-static void changeMyPassword(DataStore& db, User& u) {
-    string oldP, newP, again;
-    cout << "旧密码：";
-    cin >> oldP;
-    if (!u.checkPassword(oldP)) {
-        cout << "旧密码不对。" << endl;
-        return;
-    }
-    cout << "新密码：";
-    cin >> newP;
-    cout << "再输一次：";
-    cin >> again;
-    if (newP.empty() || newP != again) {
-        cout << "两次不一致或为空，未修改。" << endl;
-        return;
-    }
-    savePassword(db, u, newP);
 }
 
 // 列表只显示本班学生，手动输入的学号也要核对。
@@ -197,9 +202,10 @@ static void teacherStudentManage(DataStore& db, const Teacher& tea) {
             cin >> field;
             cout << "新值：";
             if (!(cin >> value)) return;
-            if (editStudentInfo(db, id, field, value))
+            if (editStudentInfo(db, id, field, value)) {
                 cout << "修改成功。" << endl;
-            else
+                record(tea, "修改学生信息", id + " " + field);
+            } else
                 cout << "修改失败，请检查字段、输入值或数据文件。" << endl;
         }
     }
@@ -225,16 +231,17 @@ static void teacherScoreEntry(DataStore& db, const Teacher& tea) {
         return;
     }
 
-    if (setScore(db, sid, cid, score))
+    if (setScore(db, sid, cid, score)) {
         cout << "成绩已保存。" << endl;
-    else
+        record(tea, "录入成绩", sid + " " + cid);
+    } else
         cout << "录入失败，请检查课程号或数据文件。" << endl;
 }
 
 static void teacherRank(DataStore& db, const Teacher& tea) {
     vector<RankItem> list = rankByTotal(db, tea.getClassName());
     if (list.empty()) {
-        cout << "本班暂无学生。" << endl;
+        cout << "本班暂无成绩。" << endl;
         return;
     }
 
@@ -271,13 +278,19 @@ static void teacherStats(DataStore& db, const Teacher& tea) {
     if (!any) cout << "没有这门课。" << endl;
 }
 
-static void teacherExport(DataStore& db, const Teacher& tea) {
+static void exportClass(const DataStore& db, const User& user, const string& cls) {
+    if (!validCode(cls) || searchStudents(db, cls, "").empty()) {
+        cout << "未找到该班级的学生。" << endl;
+        return;
+    }
     _mkdir("exports");
-    string path = "exports/class-" + tea.getClassName() + ".txt";
-    if (exportClassReport(db, tea.getClassName(), path))
+    string path = "exports/class-" + cls + ".txt";
+    if (exportClassReport(db, cls, path)) {
         cout << "已导出：" << path << endl;
-    else
+        record(user, "导出班级成绩单", path);
+    } else {
         cout << "导出失败。" << endl;
+    }
 }
 
 void teacherMenu(DataStore& db, Teacher& tea) {
@@ -299,7 +312,7 @@ void teacherMenu(DataStore& db, Teacher& tea) {
         case 2: teacherScoreEntry(db, tea); break;
         case 3: teacherRank(db, tea); break;
         case 4: teacherStats(db, tea); break;
-        case 5: teacherExport(db, tea); break;
+        case 5: exportClass(db, tea, tea.getClassName()); break;
         case 6: changeMyPassword(db, tea); break;
         case 0: return;
         default: cout << "无效选项。" << endl;
