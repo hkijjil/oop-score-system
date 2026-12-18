@@ -29,6 +29,14 @@
 
 ## 编译运行
 
+### Qt 图形界面
+
+双击项目根目录的 `启动图形界面.cmd`。图形版已接入原控制台的三角色及进阶功能，复用同一份 `data` 数据。Qt Creator 工程为 `gui/score_gui.pro`，完整操作与编译说明见 [gui/README.md](gui/README.md)。
+
+面向使用者的分步说明见[图形界面使用指南](docs/图形界面使用指南.md)，阶段变化见[版本迭代记录](docs/版本迭代记录.md)。
+
+### 控制台界面
+
 使用 Windows 和 MinGW g++。在包含 `data` 的项目根目录打开 PowerShell，执行以下命令。
 
 ~~~powershell
