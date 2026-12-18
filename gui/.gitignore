@@ -1,0 +1,11 @@
+build/
+Makefile*
+.qmake.stash
+*.o
+*.log
+*.pro.user*
+ui_mainwindow.h
+tests/release/
+tests/debug/
+tests/Makefile*
+tests/.qmake.stash
